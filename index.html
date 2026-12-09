@@ -47,7 +47,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 </style>
 <header class="top">
   <a class="logo" href="#play" aria-label="ChillChess home"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5fc4b6"/><circle cx="16" cy="11" r="4.4" fill="#15171c"/><path d="M11 25c1-5 3-7.5 5-8.5 2 1 4 3.5 5 8.5z" fill="#15171c"/><path d="M6 27.5c3-2 6-2 10 0s7 2 10 0" stroke="#f0c46c" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span>chill<b>chess</b></span></a>
-  <nav class="main" id="nav"><a href="#play" data-r="play">Play</a><a href="#analysis" data-r="analysis">Analysis</a><a href="#archive" data-r="archive">Games</a><a href="#leaderboard" data-r="leaderboard">Leaderboard</a><a href="#profile" data-r="profile">Profile</a></nav>
+  <nav class="main" id="nav"><a href="#play" data-r="play">Play</a><a href="#puzzles" data-r="puzzles">Puzzles</a><a href="#analysis" data-r="analysis">Analysis</a><a href="#archive" data-r="archive">Games</a><a href="#leaderboard" data-r="leaderboard">Leaderboard</a><a href="#profile" data-r="profile">Profile</a></nav>
   <div class="chips" id="chips"></div>
   <button class="me" id="meBtn">Connecting…</button>
 </header>
@@ -145,7 +145,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 .btn.big{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-size:18px;font-family:Sora,Inter,system-ui,sans-serif;padding:14px;width:100%}
 .btn.big:disabled{opacity:.5;cursor:default}
 .btn:focus-visible,.tcs button:focus-visible,.bot:focus-visible,.seg button:focus-visible,nav.main a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.btns{display:flex;gap:6px;flex-wrap:wrap}.btns .btn{flex:1;padding:9px 10px;white-space:nowrap}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns .btn{flex:1 1 auto;padding:9px 10px;white-space:nowrap}
 .btn:disabled{opacity:.45;cursor:default}
 .status{font-weight:600;min-height:22px}
 .moves{font:500 14px/1.6 "JetBrains Mono",monospace;display:grid;grid-template-columns:38px 1fr 1fr;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 4px}
@@ -165,6 +165,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 .graph svg{position:absolute;inset:0;width:100%;height:100%}
 .prog{height:8px;border-radius:5px;background:var(--panel2);overflow:hidden}.prog i{display:block;height:100%;background:var(--acc);width:0}
 textarea.fen,input.fen{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:13px/1.4 "JetBrains Mono",monospace}
+.pzmsg b{display:block;font-size:17px;margin-bottom:2px}
 .engline{font:500 13.5px/1.5 "JetBrains Mono",monospace;color:var(--muted);overflow-wrap:anywhere}
 .engline b{color:var(--ink);font-size:16px;margin-right:6px}
 </style>
@@ -446,13 +447,15 @@ const BS = { sel: -1, drag: null, anim: null, arrows: [] };          // board UI
 function ctx() {
   if (S.route === "review" && RV) return { start: RV.rec.start || START, moves: RV.rec.moves.slice(0, RV.ply), mode: "review" };
   if (S.route === "analysis") return { start: AN.start, moves: AN.moves.slice(0, AN.ply), mode: "analysis" };
+  if (S.route === "puzzles") return { start: START, moves: PZ.cur ? PZ.moves : [], mode: "puzzle" };
+  if (S.route === "watch") return { start: START, moves: SP.m && Array.isArray(SP.m.moves) ? SP.m.moves : [], mode: "watch" };
   if (G) return { start: G.start, moves: G.moves, mode: "play" };
   return { start: START, moves: [], mode: "idle" };
 }
 function loadCtx() { const c = ctx(); R.loadGame(c.start, c.moves); return c; }
 const sqName = s => "abcdefgh"[s & 7] + ((s >> 4) + 1);
 const turnOf = g => (g.moves.length % 2 === 0 ? "w" : "b");
-function flip() { if (S.route === "play" && G) return G.me === "b" ? !BS.userFlip : !!BS.userFlip; if (S.route === "review" && RV) return RV.rec.me === "b" ? !BS.userFlip : !!BS.userFlip; return !!BS.userFlip; }
+function flip() { if (S.route === "play" && G) return G.me === "b" ? !BS.userFlip : !!BS.userFlip; if (S.route === "review" && RV) return RV.rec.me === "b" ? !BS.userFlip : !!BS.userFlip; if (S.route === "puzzles" && PZ.cur) return PZ.cur.color === "b" ? !BS.userFlip : !!BS.userFlip; return !!BS.userFlip; }
 
 // ================= board render =================
 function renderBoard() {
@@ -462,11 +465,11 @@ function renderBoard() {
   const inChk = R.inCheck(), ksq = inChk ? R.kingSq() : -1;
   const lm = R.legalMoves(), targets = new Map();
   if (BS.sel >= 0 && settings.legal) for (const m of lm) if (R.mFrom(m) === BS.sel) targets.set(R.mTo(m), !!R.pieceAt(R.mTo(m)) || ((R.pieceAt(BS.sel) & 7) === 1 && (R.mTo(m) & 7) !== (BS.sel & 7)));
-  const pre = G && G.premove && S.route === "play" ? [G.premove.from, G.premove.to] : [];
+  const pms = G && G.premoves && G.premoves.length && S.route === "play" ? G.premoves : null, pre = pms ? pms.flatMap(x => [x.from, x.to]) : [], vb = pms ? virtualBoard() : null;
   let h = "";
   for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
     const rank = fl ? row : 7 - row, file = fl ? 7 - col : col, sq = rank * 16 + file, nm = sqName(sq);
-    const p = R.pieceAt(sq);
+    const p = vb ? vb[sq] : R.pieceAt(sq);
     let cls = "sq" + ((rank + file) % 2 === 0 ? " d" : "");
     if (last && (nm === last[0] || nm === last[1])) cls += " lm";
     if (sq === BS.sel) cls += " sl";
@@ -485,6 +488,7 @@ function renderBoard() {
     if (to) { const fx = (a.from & 7) - (a.to & 7), fy = (a.from >> 4) - (a.to >> 4), dx = (fl ? -fx : fx) * 100, dy = (fl ? fy : -fy) * 100; to.style.transform = `translate(${dx}%,${dy}%)`; to.getBoundingClientRect(); to.classList.add("mv"); to.style.transform = ""; }
   } else BS.anim = null;
   renderBars(); renderEvalBar();
+  if (S.route === "play" && G && G.assist) liveAnalyze();
 }
 function sqXY(sq) { const fl = flip(), f = sq & 7, r = sq >> 4; return [((fl ? 7 - f : f) + .5) * 100, ((fl ? r : 7 - r) + .5) * 100]; }
 function drawArrows() {
@@ -522,18 +526,21 @@ function renderBars() {
   if (S.route === "play" && G) { info[G.me] = meWho(); info[G.me === "w" ? "b" : "w"] = botWho(G.bot); }
   else if (S.route === "review" && RV) { const r = RV.rec; info[r.me] = { name: meName(), rating: r.ratingBefore ? "(" + Math.round(r.ratingBefore) + ")" : "", col: "#f0c46c", initial: meName()[0].toUpperCase() }; info[r.me === "w" ? "b" : "w"] = botWho(botOf(r.bot.id, r.bot.elo)); }
   else if (S.route === "play") { const b = selBot(); const me = S.setup.color === "b" ? "b" : "w"; info[me] = meWho(); info[me === "w" ? "b" : "w"] = botWho(b); }
+  else if (S.route === "watch" && SP.m) { const m = SP.m; for (const c of ["w", "b"]) { const uid = c === "w" ? m.white : m.black, nm = String((m.names || {})[uid] || "Player"); info[c] = { name: nm, rating: m.ratings && m.ratings[uid] ? "(" + Math.round(+m.ratings[uid].r || 0) + ")" : "", col: c === "w" ? "#f4f1ea" : "#8c93a0", initial: nm[0].toUpperCase() }; } }
+  else if (S.route === "puzzles") { const c = PZ.cur ? PZ.cur.color : "w", rt = pzRating(); info[c] = { name: meName(), rating: "(" + Math.round(rt.r) + ")", col: "#f0c46c", initial: meName()[0].toUpperCase() }; info[c === "w" ? "b" : "w"] = { name: "Synapse puzzle", rating: PZ.cur && PZ.state !== "solve" && PZ.state !== "intro" && PZ.state !== "reply" ? "(" + PZ.cur.rating + ")" : "", col: "#5fc4b6", initial: "S" }; }
   else { info.w = { name: "White", rating: "", col: "#f4f1ea", initial: "W" }; info.b = { name: "Black", rating: "", col: "#8c93a0", initial: "B" }; }
   for (const [id, sd] of [["#pTop", topSide], ["#pBot", botSide]]) {
-    const who = info[sd]; if (S.route === "play" && G) who.clock = `<div class="clock" id="clk-${sd}"></div>`;
+    const who = info[sd]; if ((S.route === "play" && G) || (S.route === "watch" && SP.m)) who.clock = `<div class="clock" id="clk-${sd}"></div>`;
     $(id).innerHTML = barHtml(sd, who);
   }
   tickClocks();
 }
 function renderEvalBar() {
-  const show = (S.route === "review" && RV && RV.data) || (S.route === "analysis" && AN.eval);
+  const live = S.route === "play" && G && G.assist && G.assistOn && LA.eval && LA.gid === G.id && LA.n === G.moves.length ? LA.eval : null;
+  const show = (S.route === "review" && RV && RV.data) || (S.route === "analysis" && AN.eval) || !!live;
   $("#ebar").hidden = !show; if (!show) return;
   let cp = 0, mate = 0;
-  if (S.route === "review") { cp = RV.data.evals[RV.ply]; mate = RV.data.mates[RV.ply]; } else { cp = AN.eval.cp; mate = AN.eval.mate; }
+  if (live) { cp = live.cp; mate = live.mate || 0; } else if (S.route === "review") { cp = RV.data.evals[RV.ply]; mate = RV.data.mates[RV.ply]; } else { cp = AN.eval.cp; mate = AN.eval.mate; }
   const fl = flip(), wp = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
   $("#ebar").style.transform = fl ? "rotate(180deg)" : "";
   $("#ebFill").style.height = Math.max(3, Math.min(97, wp)) + "%";
@@ -545,16 +552,17 @@ function renderEvalBar() {
 // ================= board input =================
 function canInteract() {
   if (S.route === "analysis") return "move";
+  if (S.route === "puzzles") return PZ.cur && PZ.state === "solve" && (PZ.moves.length % 2 ? "b" : "w") === PZ.cur.color ? "move" : null;
   if (S.route === "play" && G && !G.over) return turnOf(G) === G.me ? "move" : "pre";
   return null;
 }
-function ownSide() { if (S.route === "analysis") { R.loadGame(AN.start, AN.moves.slice(0, AN.ply)); return R.side() ? "b" : "w"; } return G ? G.me : "w"; }
+function ownSide() { if (S.route === "puzzles" && PZ.cur) return PZ.cur.color; if (S.route === "analysis") { R.loadGame(AN.start, AN.moves.slice(0, AN.ply)); return R.side() ? "b" : "w"; } return G ? G.me : "w"; }
 function pieceColor(p) { return p ? (p < 8 ? "w" : "b") : null; }
 $("#board").addEventListener("pointerdown", e => {
+  if (e.button === 2) return;
   const sqEl = e.target.closest(".sq"); if (!sqEl) return;
   const mode = canInteract(); if (!mode) return;
-  const sq = +sqEl.dataset.sq; loadCtx(); const p = R.pieceAt(sq);
-  if (G && mode === "pre" && G.premove) { G.premove = null; BS.sel = -1; renderBoard(); return; }
+  const sq = +sqEl.dataset.sq; loadCtx(); const p = mode === "pre" ? virtualBoard()[sq] : R.pieceAt(sq);
   if (BS.sel >= 0 && BS.sel !== sq && !(p && pieceColor(p) === ownSide())) { tryMove(BS.sel, sq); return; }
   if (p && pieceColor(p) === ownSide()) {
     BS.sel = sq; renderBoard();
@@ -564,7 +572,7 @@ $("#board").addEventListener("pointerdown", e => {
     BS.drag = { from: sq, el: d, moved: false, sx: e.clientX, sy: e.clientY, src: pcEl };
     document.body.appendChild(d); d.style.display = "none";
     try { $("#board").setPointerCapture(e.pointerId); } catch (er) {}
-  } else { BS.sel = -1; renderBoard(); }
+  } else { const clr = mode === "pre" && BS.sel < 0 && G.premoves && G.premoves.length; BS.sel = -1; if (clr) clearPremoves(); else renderBoard(); }
 });
 $("#board").addEventListener("pointermove", e => {
   const d = BS.drag; if (!d) return; const size = parseFloat(d.el.style.width);
@@ -578,15 +586,19 @@ $("#board").addEventListener("pointerup", e => {
   if (sqEl && +sqEl.dataset.sq !== d.from) { BS.animSkip = true; tryMove(d.from, +sqEl.dataset.sq); } else renderBoard();
 });
 $("#board").addEventListener("pointercancel", () => { if (BS.drag) { BS.drag.el.remove(); BS.drag = null; renderBoard(); } });
-$("#board").addEventListener("contextmenu", e => e.preventDefault());
+$("#board").addEventListener("contextmenu", e => { e.preventDefault(); if (S.route === "play" && G && G.premoves && G.premoves.length) clearPremoves(); });
 
 function tryMove(from, to) {
   const mode = canInteract(); BS.sel = -1;
   loadCtx(); const p = R.pieceAt(from); const isPromo = (p & 7) === 1 && ((to >> 4) === 7 || (to >> 4) === 0);
-  if (mode === "pre") { G.premove = { from, to, promo: isPromo ? "q" : "" }; renderBoard(); return; }
+  if (mode === "pre") {
+    const vb = virtualBoard(), pp = vb[from];
+    if (!pp || pieceColor(pp) !== G.me || from === to || G.premoves.length >= 12) { renderBoard(); return; }
+    G.premoves.push({ from, to, promo: (pp & 7) === 1 && ((to >> 4) === 7 || (to >> 4) === 0) ? "q" : "" }); premoveChanged(); return;
+  }
   const lm = R.legalMoves().filter(m => R.mFrom(m) === from && R.mTo(m) === to);
   if (!lm.length) { renderBoard(); return; }
-  const go = (pr) => { const u = sqName(from) + sqName(to) + (pr || ""); if (BS.animSkip) { BS.animSkip = false; BS.noAnim = true; } if (S.route === "analysis") analysisMove(u); else playerMove(u); };
+  const go = (pr) => { const u = sqName(from) + sqName(to) + (pr || ""); if (BS.animSkip) { BS.animSkip = false; BS.noAnim = true; } if (S.route === "analysis") analysisMove(u); else if (S.route === "puzzles") puzzleMove(u); else playerMove(u); };
   if (isPromo && !settings.autoQueen) askPromo(to, p < 8 ? "w" : "b", go); else go(isPromo ? "q" : "");
 }
 function askPromo(to, col, cb) {
@@ -598,6 +610,7 @@ function askPromo(to, col, cb) {
 }
 document.addEventListener("keydown", e => {
   if (e.target.matches("input,textarea")) return;
+  if (S.route === "play" && G && G.premoves && G.premoves.length && (e.key === "Escape" || e.key === "Backspace")) { e.preventDefault(); if (e.key === "Escape") clearPremoves(); else undoPremove(); return; }
   if (S.route === "review" && RV) { if (e.key === "ArrowLeft") reviewGo(RV.ply - 1); else if (e.key === "ArrowRight") reviewGo(RV.ply + 1); else if (e.key === "Home") reviewGo(0); else if (e.key === "End") reviewGo(RV.rec.moves.length); else return; e.preventDefault(); }
   else if (S.route === "analysis") { if (e.key === "ArrowLeft") anGo(AN.ply - 1); else if (e.key === "ArrowRight") anGo(AN.ply + 1); else return; e.preventDefault(); }
 });
@@ -627,7 +640,7 @@ function renderSetup() {
   side.innerHTML = `<div class="sh"><div class="tabs" style="margin-bottom:10px"><button class="${online ? "on" : ""}" data-mode="online">Play online</button><button class="${online ? "" : "on"}" data-mode="bots">Play bots</button></div><p>${online ? onlineNote() : engOk ? "Bot games are casual: they never change your rating." : "Loading the Synapse engine…"}</p></div><div class="sb">
     <div>${cats.map(c => `<div class="tcrow"><div class="lab">${ICON[c]}${CAT_NAME[c]}</div><div class="tcs">${TCS[c].map(tcBtn).join("")}</div></div>`).join("")}
       <div class="lab">Custom</div><div class="custom"><input id="cMin" type="number" min="0.25" max="180" step="0.25" value="${st.tc.d ? 5 : st.tc.b / 60}" aria-label="Minutes"> min + <input id="cInc" type="number" min="0" max="180" value="${st.tc.d ? 0 : st.tc.i}" aria-label="Increment seconds"> sec <button class="btn" id="cSet">Use</button></div></div>
-    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
+    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div><div><div class="lab">Live games</div><div id="livelist">${liveGamesHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
     <div><div class="lab">I play as</div><div class="seg">${[["w", "White"], ["r", "Random"], ["b", "Black"]].map(([k, l]) => `<button class="${st.color === k ? "on" : ""}" data-col="${k}">${l}</button>`).join("")}</div></div>
     <button class="btn big" id="playBtn" ${engOk && S.playerLoaded ? "" : "disabled"}>Play ${tcLabel(st.tc)} · casual</button>
   </div>`}`;
@@ -660,7 +673,8 @@ function currentActivity() {
     if (G.placement) return "Placement game " + (G.placementRound || 1) + " of " + PLACEMENT_MATCHES;
     return "Playing bot " + G.bot.name + " (" + G.bot.elo + ") · " + tcLabel(G.tc);
   }
-  return { play: "Choosing a game", review: "Reviewing a game", analysis: "On the analysis board", leaderboard: "Checking the leaderboard", profile: "Viewing a profile", archive: "Looking through past games" }[S.route] || "Browsing";
+  if (S.route === "watch" && SP.m) return "Watching " + ((SP.m.names || {})[SP.m.white] || "Player") + " vs " + ((SP.m.names || {})[SP.m.black] || "Player");
+  return { puzzles: "Solving puzzles", play: "Choosing a game", review: "Reviewing a game", analysis: "On the analysis board", leaderboard: "Checking the leaderboard", profile: "Viewing a profile", archive: "Looking through past games" }[S.route] || "Browsing";
 }
 function setPres(patch) {
   Object.assign(ON.mine, patch); if (!ON.ready) return Promise.resolve();
@@ -675,7 +689,7 @@ function onlineNote() {
 function onlinePreview() { if (Store.mode !== "cloud") return `<button class="btn" id="signInInline" style="width:100%">Sign in or create an account</button>`; if (!S.player) return "Your rating appears once your account loads."; const placement = S.player.placement; if (placement && !placement.complete) return `Rating placement · ${placement.games || 0}/${PLACEMENT_MATCHES} games complete. Play three Synapse matches before entering the rated queue.`; const c = S.setup.cat, q = others().filter(x => x.st === "queue" && x.q && x.q.tc === tcKey(S.setup.tc)).length; return `${CAT_NAME[c]} ${fmtR(S.player.ratings[c])} · ${q} waiting for ${tcLabel(S.setup.tc)}`; }
 function onlineListHtml() {
   const list = others(); if (!list.length) return `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
-  return list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
+  return list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}${c.st === "game" && c.matchId && !(G && !G.over) ? ` <button class="tag" data-watch="${esc(c.matchId)}" style="cursor:pointer;background:none">Watch</button>` : ""}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
 // Placement opponents are set straight to the player's current estimate (no step limit), to the exact unit.
 function placementOpponentElo(placement) {
@@ -744,8 +758,9 @@ function startOnline(id, m, initiator) {
   clearInterval(ON.qTimer); const me = Store.uid, opp = m.players.find(u => u !== me), myColor = m.white === me ? "w" : "b";
   const oppR = m.ratings[opp] || { r: 1200, rd: 200 };
   const bot = { id: "human", name: String(m.names[opp] || "Player").slice(0, 20), elo: Math.round(+oppR.r || 1200), col: "#9fd3f5", tag: "Online", style: "synapse" };
-  newGame({ bot, tc: m.tc, me: myColor, rated: true, online: true });
-  Object.assign(G, { gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
+  if (m.assist) bot.tag = "Friend game";
+  newGame({ bot, tc: m.tc, me: myColor, rated: !m.assist, online: true });
+  Object.assign(G, { assist: !!m.assist, assistOn: true, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
   if (ON.mUnsub) ON.mUnsub();
   ON.mUnsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => { if (s.exists()) syncOnline(s.data()); }, e => console.error(e));
   clearInterval(ON.hbTimer); ON.hbTimer = setInterval(() => { if (!G || !G.online || G.over || G.gid !== id) { clearInterval(ON.hbTimer); return; } FB.updateDoc(FB.doc(FB.db, "matches", id), { ["hb." + me]: Date.now() }).catch(() => {}); checkGone(); }, 10000);
@@ -785,6 +800,7 @@ function syncOnline(m) {
   if (od !== g.oppDraw) { g.oppDraw = od; if (od === g.moves.length) { toast(g.bot.name + " offers a draw."); renderGameCtl(); } checkDraw(); }
 }
 function onPeersChange() {
+  const ll = $("#livelist"); if (ll) { ll.innerHTML = liveGamesHtml(); bindWatch(); }
   if (ON.mine.st === "queue") { tryMatch(); renderQueueInfo(); }
   if (S.route === "play" && !G) { const ol = $("#onlist"); if (ol) { ol.innerHTML = onlineListHtml(); renderFriendsBox(); } const pv = $("#prev"); if (pv && S.setup.mode !== "bots" && ON.mine.st !== "queue") pv.innerHTML = onlinePreview(); }
 }
@@ -822,7 +838,7 @@ function friendsHtml() {
   const row = (f, right, sub) => `<div class="bot" style="cursor:default"><div class="av" style="background:#c9b8f0">${nm(f)[0] || "P"}</div><div><b>${nm(f)}</b><small>${sub}</small></div><span style="margin-left:auto;display:flex;gap:4px">${right}</span></div>`;
   let h = `<div class="lab" style="margin-top:6px">Friends</div>`;
   if (incoming.length) h += incoming.map(f => row(f, `<button class="btn" data-facc="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Accept</button><button class="btn" data-fdel="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Decline</button>`, "Wants to be your friend")).join("");
-  if (friends.length) h += friends.sort((a, b) => (lobbyOf(other(b)) ? 1 : 0) - (lobbyOf(other(a)) ? 1 : 0)).map(f => { const l = lobbyOf(other(f)), busy = l && (l.st === "game" || l.st === "queue"); return row(f, (l && !busy ? `<button class="btn" data-fch="${esc(other(f))}" style="min-height:32px;padding:4px 10px">Challenge</button>` : "") + `<button class="btn" data-fdel="${esc(f.id)}" title="Remove friend" aria-label="Remove friend" style="min-height:32px;padding:4px 8px">✕</button>`, l ? `<span style="color:var(--win)">●</span> ${esc(l.act || "Online")}` : "Offline"); }).join("");
+  if (friends.length) h += friends.sort((a, b) => (lobbyOf(other(b)) ? 1 : 0) - (lobbyOf(other(a)) ? 1 : 0)).map(f => { const l = lobbyOf(other(f)), busy = l && (l.st === "game" || l.st === "queue"); return row(f, (l && !busy ? `<button class="btn" data-fch="${esc(other(f))}" style="min-height:32px;padding:4px 10px">Challenge</button>` : "") + (l && l.st === "game" && l.matchId && !(G && !G.over) ? `<button class="btn" data-watch="${esc(l.matchId)}" style="min-height:32px;padding:4px 10px">Watch</button>` : "") + `<button class="btn" data-fdel="${esc(f.id)}" title="Remove friend" aria-label="Remove friend" style="min-height:32px;padding:4px 8px">✕</button>`, l ? `<span style="color:var(--win)">●</span> ${esc(l.act || "Online")}` : "Offline"); }).join("");
   if (outgoing.length) h += outgoing.map(f => row(f, `<button class="btn" data-fdel="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Cancel</button>`, "Request sent")).join("");
   if (!incoming.length && !friends.length && !outgoing.length) h += `<div class="empty" style="padding:8px">No friends yet. Tap "+ Friend" next to someone online, or search below.</div>`;
   h += `<div class="custom" style="margin-top:6px"><input id="frSearch" type="text" placeholder="Find a player by name" style="flex:1;width:auto;padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px"></div><div id="frResults"></div>`;
@@ -842,6 +858,7 @@ function bindFriends() {
   document.querySelectorAll("[data-facc]").forEach(b => b.onclick = e => { e.stopPropagation(); FB.updateDoc(FB.doc(FB.db, "friendships", b.dataset.facc), { status: "accepted", acceptedAt: Date.now() }).then(() => toast("Friend added.")).catch(frErr); });
   document.querySelectorAll("[data-fdel]").forEach(b => b.onclick = e => { e.stopPropagation(); FB.deleteDoc(FB.doc(FB.db, "friendships", b.dataset.fdel)).catch(frErr); });
   document.querySelectorAll("[data-fch]").forEach(b => b.onclick = e => { e.stopPropagation(); challengeFriend(b.dataset.fch); });
+  bindWatch();
 }
 function frErr(e) { console.error(e); toast(e && e.code === "permission-denied" ? "Friends need the updated database rules." : "Couldn't update friends."); }
 function sendFriend(uid, name) {
@@ -858,17 +875,26 @@ function initFriends() {
 }
 function challengeFriend(uid) {
   if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
+  const tc = S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc, nm = esc((f.names && f.names[uid]) || "your friend");
+  modal(`<h2>Challenge ${nm}</h2><p>${esc(tcLabel(tc))}. Pick how you want to play.</p><div class="btns" style="flex-direction:column;align-items:stretch"><button class="btn big" id="chA" style="font-size:15px;padding:10px">Casual · eval bar + live analysis</button><button class="btn" id="chR">Rated · no engine help</button><button class="btn" id="chX">Cancel</button></div><p style="font-size:13px;color:var(--muted)">With live analysis on, both of you see Synapse's evaluation and best line during the game, so it doesn't count for rating.</p>`, b => {
+    b.querySelector("#chA").onclick = () => { closeModal(); sendChallenge(uid, true); };
+    b.querySelector("#chR").onclick = () => { closeModal(); sendChallenge(uid, false); };
+    b.querySelector("#chX").onclick = closeModal;
+  });
+}
+function sendChallenge(uid, assist) {
+  if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
   const tc = S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc, cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
   const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
-  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
-  FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + " rated. Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
+  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist: !!assist, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
+  FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + (assist ? " casual with live analysis" : " rated") + ". Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
 }
 function handleChallenge(m) {
   if (!m || !m.challenger) return; const me = Store.uid;
   if (m.status === "challenge" && m.challenged === me && !ON.seen[m.id] && Date.now() - m.created < 60000 && !(G && !G.over)) {
     ON.seen[m.id] = 1;
-    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to a rated ${tcLabel(m.tc)} game.`, "Accept", "Decline").then(ok => {
+    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to ${m.assist ? "a casual " + tcLabel(m.tc) + " game with the eval bar and live analysis on" : "a rated " + tcLabel(m.tc) + " game"}.`, "Accept", "Decline").then(ok => {
       if (!ok || (G && !G.over)) { FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "declined" }).catch(() => {}); return; }
       FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "active", accepted: true }).then(() => { if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, Object.assign({}, m, { status: "active" }), false); }).catch(frErr);
     });
@@ -876,6 +902,225 @@ function handleChallenge(m) {
     if (m.status === "active" && m.accepted) { ON.myChallenge = null; ON.seen[m.id] = 1; if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, m, true); if (G) G.confirmed = true; }
     else if (m.status === "declined") { ON.myChallenge = null; toast((m.names[m.challenged] || "Your friend") + " declined the challenge."); }
   }
+}
+// ================= premoves =================
+// The board as it will look after every queued premove (pieces drawn where you've sent them).
+function virtualBoard() {
+  const b = []; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) b[r * 16 + f] = R.pieceAt(r * 16 + f);
+  for (const pm of (G && G.premoves) || []) {
+    const pc = b[pm.from]; if (!pc) continue; b[pm.from] = 0;
+    if ((pc & 7) === 6 && Math.abs((pm.to & 7) - (pm.from & 7)) === 2) { const r0 = pm.from & ~7, ks = (pm.to & 7) === 6; const rf = r0 + (ks ? 7 : 0), rt = r0 + (ks ? 5 : 3); if (b[rf] && (b[rf] & 7) === 4) { b[rt] = b[rf]; b[rf] = 0; } }
+    b[pm.to] = pm.promo ? (pc & 8) | 5 : pc;
+  }
+  return b;
+}
+function premoveChanged() { BS.sel = -1; renderBoard(); renderGameCtl(); }
+function undoPremove() { if (G && G.premoves && G.premoves.length) { G.premoves.pop(); premoveChanged(); } }
+function clearPremoves() { if (G && G.premoves && G.premoves.length) { G.premoves = []; premoveChanged(); } }
+
+// ================= live analysis (friend games with analysis on) =================
+const LA = { gid: null, n: -1, seq: 0, eval: null, at: [], evals: [], cls: [] };
+function liveAnalyze() {
+  const g = G; if (!g || !g.assist || !g.assistOn || !Eng.ready) return;
+  if (LA.gid !== g.id) { LA.gid = g.id; LA.evals = []; LA.cls = []; LA.n = -1; }
+  if (LA.n === g.moves.length) return;
+  LA.n = g.moves.length; LA.eval = null; const seq = ++LA.seq, mv = g.moves.slice(); renderLive();
+  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 900 }).then(r => {
+    if (seq !== LA.seq || G !== g) return;
+    LA.eval = r; LA.at = mv; const n = mv.length; LA.evals[n] = r.cp;
+    if (n > 0 && LA.evals[n - 1] != null) { // how much winning chance the last move gave away
+      const pov = n % 2 ? 1 : -1, drop = (winPct(pov * LA.evals[n - 1]) - winPct(pov * r.cp));
+      LA.cls[n - 1] = drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : drop <= 2 ? "best" : "good"; LA.lastDrop = drop;
+    }
+    const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49);
+    BS.arrows = r.best && !g.over ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : [];
+    renderEvalBar(); drawArrows(); renderLive(); renderGameMoves();
+  }).catch(() => {});
+}
+function renderLive() {
+  const el = $("#liveAn"); if (!el) return; const g = G;
+  if (!g || !g.assist) { el.hidden = true; return; } el.hidden = false;
+  if (!g.assistOn) { el.innerHTML = `<b>Analysis hidden</b>Press "Show analysis" to bring it back.`; return; }
+  const e = LA.eval; if (!e || LA.gid !== g.id) { el.innerHTML = `<b>…</b>Synapse is looking at the position`; return; }
+  if (e.status) { el.innerHTML = `<b>${e.status === "checkmate" ? "Checkmate" : "Draw"}</b>`; return; }
+  const v = e.mate ? "#" + e.mate : ((e.cp > 0 ? "+" : "") + (e.cp / 100).toFixed(2));
+  R.loadGame(g.start, LA.at); const line = []; for (const u of (e.pv || []).slice(0, 8)) { const m = R.parseUci(u); if (!m) break; line.push(R.moveSan(m)); R.makeMove(m); }
+  const n = LA.at.length, c = LA.cls[n - 1], last = n ? g.sans[n - 1] : null;
+  const lastTxt = last && c ? `<div style="margin-top:4px">${clsBadge(c)} Last move ${esc(last)}: ${CLS[c] ? CLS[c][2] : c}${LA.lastDrop >= 10 ? ` (−${Math.round(LA.lastDrop)}% win chance)` : ""}</div>` : "";
+  el.innerHTML = `<b>${esc(v)}</b>depth ${e.depth} · best line ${esc(line.join(" "))}${lastTxt}`;
+}
+
+// ================= spectating =================
+const SP = { id: null, m: null, unsub: null, at: 0 };
+function watchGame(id) {
+  if (Store.mode !== "cloud" || !id) return;
+  if (G && !G.over) { toast("Finish your game first."); return; }
+  if (ON.mine.st === "queue") leaveQueue();
+  stopWatching(true); G = null; $("#bover").hidden = true; BS.userFlip = false; BS.arrows = []; BS.sel = -1;
+  SP.id = id; SP.m = null;
+  SP.unsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => {
+    if (SP.id !== id) return;
+    if (!s.exists()) { toast("That game isn't available any more."); stopWatching(); return; }
+    const m = s.data(), mv = Array.isArray(m.moves) ? m.moves : [], prev = SP.m && Array.isArray(SP.m.moves) ? SP.m.moves.length : -1;
+    if (prev >= 0 && mv.length > prev) { R.loadGame(START, mv.slice(0, -1)); const x = R.parseUci(mv[mv.length - 1]); if (x) { BS.anim = { from: R.mFrom(x), to: R.mTo(x) }; const cap = !!R.pieceAt(R.mTo(x)); R.makeMove(x); sfx(R.inCheck() ? "check" : cap ? "cap" : "move"); } }
+    if (m.res && SP.m && !SP.m.res) sfx("end");
+    SP.m = m; SP.at = Date.now();
+    if (S.route === "watch") { renderBoard(); renderWatchPanel(); setPres({}); }
+  }, e => { console.error(e); toast(e && e.code === "permission-denied" ? "Sign in to watch games." : "Couldn't open that game."); stopWatching(); });
+  go("watch");
+}
+function stopWatching(silent) { if (SP.unsub) SP.unsub(); SP.unsub = null; SP.id = null; SP.m = null; if (!silent && S.route === "watch") go("play"); }
+function watchClock(c) {
+  const m = SP.m; if (!m) return 0; let t = +(m.clk && m.clk[c]) || 0; const n = Array.isArray(m.moves) ? m.moves.length : 0;
+  if (m.status === "active" && !m.res && n >= 2 && (n % 2 ? "b" : "w") === c) t -= Date.now() - SP.at;
+  return Math.max(0, t);
+}
+function tickWatch() {
+  if (!SP.m) return; const n = Array.isArray(SP.m.moves) ? SP.m.moves.length : 0;
+  for (const c of ["w", "b"]) { const el = $("#clk-" + c); if (!el) continue; el.textContent = fmtClock(watchClock(c), false); el.classList.toggle("run", !SP.m.res && SP.m.status === "active" && n >= 2 && (n % 2 ? "b" : "w") === c); }
+}
+function sansOf(start, moves) { const out = []; R.loadGame(start, []); for (const u of moves) { const m = R.parseUci(u); if (!m) break; out.push(R.moveSan(m)); R.makeMove(m); } return out; }
+function liveGames() {
+  const t = Date.now() - 60000, by = {};
+  for (const c of ON.lobby || []) { if (!c || c.at < t || c.st !== "game" || !c.matchId || c.uid === Store.uid) continue; (by[c.matchId] = by[c.matchId] || []).push(c); }
+  return Object.entries(by).map(([id, ps]) => ({ id, ps }));
+}
+function liveGamesHtml() {
+  if (Store.mode !== "cloud") return `<div class="empty" style="padding:8px">Sign in to watch live games.</div>`;
+  const l = liveGames().filter(x => x.id !== SP.id); if (!l.length) return `<div class="empty" style="padding:8px">No live games right now.</div>`;
+  const busy = G && !G.over;
+  return l.slice(0, 12).map(x => `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(x.ps[0].handle || "P")[0].toUpperCase())}</div><div><b>${x.ps.map(c => esc(c.handle || "Player")).join(" vs ")}</b><small>${esc(x.ps[0].act || "Playing")}</small></div>${busy ? "" : `<span style="margin-left:auto"><button class="btn" data-watch="${esc(x.id)}" style="min-height:32px;padding:4px 10px">Watch</button></span>`}</div>`).join("");
+}
+function bindWatch() { document.querySelectorAll("[data-watch]").forEach(b => b.onclick = e => { e.stopPropagation(); watchGame(b.dataset.watch); }); }
+function renderWatchPanel() {
+  if (S.route !== "watch") return; const side = $("#side"), m = SP.m;
+  if (!m) { side.innerHTML = `<div class="sh"><h2>Opening game…</h2><p>Connecting to the live game.</p></div><div class="sb"><button class="btn" id="wX">Back</button></div>`; $("#wX").onclick = () => stopWatching(); return; }
+  const nm = u => esc(String((m.names || {})[u] || "Player")), mv = Array.isArray(m.moves) ? m.moves : [], sans = sansOf(START, mv);
+  const st = m.res ? resultText({ winner: m.res.winner === "w" || m.res.winner === "b" ? m.res.winner : null, reason: String(m.res.reason || "agreement") }) : m.status === "void" || m.status === "declined" ? "Game cancelled" : m.status === "challenge" ? "Waiting for the challenge to be accepted" : (mv.length % 2 ? "Black" : "White") + " to move";
+  side.innerHTML = `<div class="sh"><h2>${nm(m.white)} vs ${nm(m.black)}</h2><p>Spectating · ${esc(tcLabel(m.tc))} ${m.assist ? "casual (live analysis on)" : "rated"} ${CAT_NAME[m.cat] || ""}</p></div><div class="sb">
+    <div class="status">${esc(st)}</div>
+    <div class="moves" id="wmoves">${moveListHtml(sans, sans.length)}</div>
+    <div class="btns"><button class="btn" id="wFl">Flip</button>${m.res ? `<button class="btn" id="wAn">Analyze</button>` : ""}<button class="btn" id="wX">Stop watching</button></div>
+    <div><div class="lab">Other live games</div><div id="livelist">${liveGamesHtml()}</div></div>
+  </div>`;
+  const w = $("#wmoves"); w.scrollTop = w.scrollHeight;
+  $("#wFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
+  if ($("#wAn")) $("#wAn").onclick = () => { AN.start = START; AN.moves = mv.slice(); AN.ply = mv.length; stopWatching(true); go("analysis"); };
+  $("#wX").onclick = () => stopWatching(); bindWatch();
+}
+
+// ================= puzzles =================
+// Synapse makes puzzles: it plays itself at a level near your puzzle rating, and whenever one side slips it keeps
+// positions where exactly one move wins. Difficulty comes from how deep Synapse must search to find that move.
+const PZ = { cur: null, moves: [], idx: 0, state: "idle", helped: 0, streak: 0, bank: null, gen: false, rated: false, delta: 0 };
+const PEng = Object.assign({}, Eng, { w: null, seq: 0, pend: new Map(), ready: false, starting: null });   // a second engine so puzzle-making never slows games
+function pzEngine() { if (!PEng.starting) PEng.starting = PEng.start(); return PEng.starting; }
+function pzRating() {
+  if (S.player && S.player.puzzle && S.player.puzzle.r) return S.player.puzzle;
+  try { const l = JSON.parse(localStorage.getItem("cc.puzzle.v1")); if (l && l.r) return l; } catch (e) {}
+  return { r: 1500, rd: 350, vol: 0.06, n: 0, w: 0, l: 0 };
+}
+const pzLoad = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+const pzSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function pzMarkSeen(id) { const s = pzLoad("cc.pzseen", []); s.push(id); pzSave("cc.pzseen", s.slice(-4000)); }
+function pzTakeGenerated(target) { const l = pzLoad("cc.pzgen", []), i = l.findIndex(p => Math.abs(p.r - target) <= 220); if (i < 0) return null; const p = l.splice(i, 1)[0]; pzSave("cc.pzgen", l); return p; }
+async function pzTakeBank(target) {
+  if (!PZ.bank) { try { PZ.bank = (await (await fetch("puzzles.json", { cache: "no-cache" })).json()).map((p, i) => Object.assign({ id: "b" + (p.id || i) }, p)); } catch (e) { PZ.bank = []; } }
+  const seen = new Set(pzLoad("cc.pzseen", []));
+  for (const w of [100, 175, 275, 400, 600]) { const c = PZ.bank.filter(p => !seen.has(p.id) && Math.abs(p.r - target) <= w); if (c.length) return c[Math.floor(Math.random() * c.length)]; }
+  return null;
+}
+async function pzGenerate(target, ms) {
+  if (!(await pzEngine())) return null;
+  const r = await PEng.call({ cmd: "puzzle", target, time: ms }); const p = r && r.puzzle;
+  return p ? { id: "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), m: p.m, l: p.l, r: p.r, t: p.t, fresh: true } : null;
+}
+function pzPrefetch() {   // keep a couple of fresh Synapse puzzles near your rating ready
+  if (PZ.gen || pzLoad("cc.pzgen", []).length >= 4) return; PZ.gen = true;
+  pzGenerate(Math.round(pzRating().r), 15000).then(p => { PZ.gen = false; if (p) { const l = pzLoad("cc.pzgen", []); l.push(p); pzSave("cc.pzgen", l.slice(-20)); } if (S.route === "puzzles") { if (PZ.state === "loading") nextPuzzle(); else pzPrefetch(); } }).catch(() => { PZ.gen = false; });
+}
+async function nextPuzzle() {
+  PZ.state = "loading"; PZ.cur = null; PZ.moves = []; BS.arrows = []; BS.sel = -1; renderBoard(); renderPuzzlePanel();
+  const target = Math.round(pzRating().r);
+  let p = pzTakeGenerated(target) || await pzTakeBank(target);
+  if (!p) { if (!PZ.gen) pzPrefetch(); return; }   // bank used up near this rating: wait for Synapse to make one
+  if (S.route !== "puzzles") { PZ.state = "idle"; return; }
+  startPuzzle(p); pzPrefetch();
+}
+function startPuzzle(p) {
+  const all = p.m.split(" ");
+  PZ.cur = { id: p.id, all, line: p.l.split(" "), rating: p.r, themes: p.t || [], fresh: !!p.fresh, color: all.length % 2 ? "b" : "w" };
+  PZ.moves = all.slice(0, -1); PZ.idx = 0; PZ.state = "intro"; PZ.helped = 0; PZ.rated = false; PZ.delta = 0; PZ.wrong = null;
+  BS.userFlip = false; BS.arrows = []; BS.sel = -1; renderBoard(); renderPuzzlePanel();
+  const cur = PZ.cur; setTimeout(() => { if (PZ.cur === cur && PZ.state === "intro") { pzPush(all[all.length - 1]); PZ.state = "solve"; renderPuzzlePanel(); } }, 750);
+}
+function pzPush(u) {
+  R.loadGame(START, PZ.moves); const m = R.parseUci(u); if (!m) return;
+  BS.anim = BS.noAnim ? null : { from: R.mFrom(m), to: R.mTo(m) }; BS.noAnim = false;
+  const cap = !!R.pieceAt(R.mTo(m)); R.makeMove(m); const chk = R.inCheck(); PZ.moves.push(u); BS.arrows = []; BS.sel = -1;
+  sfx(chk ? "check" : cap ? "cap" : "move"); renderBoard();
+}
+function puzzleMove(u) {
+  const c = PZ.cur; if (!c || PZ.state !== "solve") return;
+  const exp = c.line[PZ.idx]; R.loadGame(START, PZ.moves); const m = R.parseUci(u); if (!m) return renderBoard();
+  R.makeMove(m); const mate = R.status() === "checkmate";
+  if (u === exp || (exp && u.slice(0, 4) === exp.slice(0, 4) && !exp[4]) || mate) {
+    pzPush(u); PZ.idx++;
+    if (mate || PZ.idx >= c.line.length) return pzDone(true);
+    PZ.state = "reply"; renderPuzzlePanel();
+    setTimeout(() => { if (PZ.cur !== c) return; pzPush(c.line[PZ.idx]); PZ.idx++; PZ.state = "solve"; renderPuzzlePanel(); }, 500);
+  } else {
+    pzPush(u); PZ.wrong = u; pzDone(false);
+    setTimeout(() => { if (PZ.cur !== c || PZ.moves[PZ.moves.length - 1] !== u) return; PZ.moves.pop(); renderBoard(); }, 800);
+  }
+}
+function pzDone(ok) {
+  const c = PZ.cur; PZ.state = ok ? "solved" : "failed"; sfx(ok ? "end" : "low");
+  if (!PZ.rated) {
+    PZ.rated = true; pzMarkSeen(c.id);
+    const old = pzRating(), at = Date.now(), score = ok && !PZ.helped ? 1 : 0, nr = glicko(Object.assign({ vol: 0.06 }, old), { r: c.rating, rd: 80 }, score, at);
+    const upd = { r: nr.r, rd: nr.rd, vol: nr.vol, n: (old.n || 0) + 1, w: (old.w || 0) + score, l: (old.l || 0) + (1 - score), last: at, peak: Math.max(old.peak || 0, nr.r) };
+    PZ.delta = Math.round(nr.r) - Math.round(old.r); PZ.streak = score ? PZ.streak + 1 : 0;
+    pzSave("cc.puzzle.v1", upd); if (S.player) { S.player.puzzle = upd; Store.patchPlayer({ puzzle: upd }).catch(() => {}); }
+  }
+  renderPuzzlePanel(); renderBars();
+}
+function pzShowSolution() {
+  const c = PZ.cur; if (!c) return; PZ.state = "shown"; PZ.moves = c.all.slice(); PZ.idx = 0; renderBoard(); renderPuzzlePanel();
+  const step = () => { if (PZ.cur !== c || PZ.state !== "shown" || PZ.idx >= c.line.length) return; pzPush(c.line[PZ.idx]); PZ.idx++; setTimeout(step, 650); };
+  setTimeout(step, 450);
+}
+function pzHint() {
+  const c = PZ.cur; if (!c || PZ.state !== "solve") return; PZ.helped++;
+  const exp = c.line[PZ.idx], sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49);
+  if (PZ.helped === 1) { BS.sel = sq(exp.slice(0, 2)); renderBoard(); } else { BS.arrows = [{ from: sq(exp.slice(0, 2)), to: sq(exp.slice(2, 4)) }]; drawArrows(); }
+  renderPuzzlePanel();
+}
+function renderPuzzlePanel() {
+  if (S.route !== "puzzles") return; const side = $("#side"), rt = pzRating(), c = PZ.cur;
+  const prov = rt.rd > 110 ? "?" : "", pct = rt.n ? Math.round(100 * (rt.w || 0) / rt.n) + "%" : "–";
+  let msg = "", btns = "";
+  if (PZ.state === "loading" || !c) { msg = `<b>Building a puzzle…</b>Synapse is playing itself near ${Math.round(rt.r)} and looking for a position with one winning move. This can take a few seconds.`; }
+  else if (PZ.state === "intro") msg = `<b>Watch the last move</b>Your opponent is about to play.`;
+  else if (PZ.state === "solve" || PZ.state === "reply") { msg = `<b>${c.color === "w" ? "White" : "Black"} to move</b>${PZ.idx ? "Keep going: find the next best move." : "Find the best move."}`; btns = `<button class="btn" id="pzHint">${PZ.helped ? "Show the move" : "Hint"}</button><button class="btn" id="pzGive">Give up</button>`; }
+  else if (PZ.state === "solved") { msg = `<b style="color:var(--win)">Solved${PZ.helped ? " with a hint" : ""}!</b>Puzzle rating ${c.rating} · your rating ${PZ.delta >= 0 ? "+" : ""}${PZ.delta}`; btns = `<button class="btn big" id="pzNext" style="font-size:15px;padding:10px">Next puzzle</button><button class="btn" id="pzAn">Analyze</button>`; }
+  else if (PZ.state === "failed") { msg = `<b style="color:var(--loss)">Not quite</b>${PZ.wrong ? esc(uciToSan({ start: START, moves: PZ.moves }, PZ.moves.length - (PZ.moves[PZ.moves.length - 1] === PZ.wrong ? 1 : 0), PZ.wrong)) + " isn't the winning move. " : ""}Puzzle rating ${c.rating} · your rating ${PZ.delta >= 0 ? "+" : ""}${PZ.delta}`; btns = `<button class="btn" id="pzSol">Show solution</button><button class="btn" id="pzRetry">Retry</button><button class="btn big" id="pzNext" style="font-size:15px;padding:10px">Next puzzle</button>`; }
+  else if (PZ.state === "shown") { msg = `<b>Solution</b>${esc(sansOf(START, c.all.concat(c.line)).slice(c.all.length).join(" "))}`; btns = `<button class="btn" id="pzRetry">Retry</button><button class="btn" id="pzAn">Analyze</button><button class="btn big" id="pzNext" style="font-size:15px;padding:10px">Next puzzle</button>`; }
+  const tags = c && !["solve", "reply", "intro", "loading"].includes(PZ.state) ? `<p style="margin-top:8px">${c.themes.map(t => `<span class="tag">${esc(t)}</span>`).join(" ")}${c.fresh ? ` <span class="tag">Made just now by Synapse</span>` : ""}</p>` : "";
+  side.innerHTML = `<div class="sh"><h2>Puzzles</h2><p>Synapse builds every puzzle from its own games and matches them to your puzzle rating.</p></div><div class="sb">
+    <div class="acc" style="grid-template-columns:repeat(3,1fr)"><div><b>${Math.round(rt.r)}${prov}</b><span>Puzzle rating</span></div><div><b>${PZ.streak}</b><span>Streak</span></div><div><b>${pct}</b><span>Solved (${rt.n || 0})</span></div></div>
+    <div class="status pzmsg">${msg}</div>${tags}
+    <div class="btns">${btns}<button class="btn" id="pzFl">Flip</button></div>
+    ${S.player ? "" : `<p class="preview">Your puzzle rating is saved in this browser. Sign in to keep it on your account.</p>`}
+  </div>`;
+  const b = id => side.querySelector(id);
+  if (b("#pzHint")) b("#pzHint").onclick = pzHint;
+  if (b("#pzGive")) b("#pzGive").onclick = () => { PZ.wrong = null; pzDone(false); pzShowSolution(); };
+  if (b("#pzNext")) b("#pzNext").onclick = nextPuzzle;
+  if (b("#pzSol")) b("#pzSol").onclick = pzShowSolution;
+  if (b("#pzRetry")) b("#pzRetry").onclick = () => { const c2 = PZ.cur; PZ.moves = c2.all.slice(); PZ.idx = 0; PZ.helped = 0; PZ.wrong = null; PZ.state = "solve"; BS.arrows = []; BS.sel = -1; renderBoard(); renderPuzzlePanel(); };
+  if (b("#pzAn")) b("#pzAn").onclick = () => { AN.start = START; AN.moves = PZ.moves.slice(); AN.ply = AN.moves.length; go("analysis"); };
+  b("#pzFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
 }
 // ================= sign in =================
 function openSignIn() {
@@ -917,7 +1162,7 @@ function newGame(opts) {
   opts = opts || {};
   const st = S.setup, bot = opts.bot || selBot(), tc = opts.tc || st.tc, me = opts.me || (st.color === "r" ? (Math.random() < .5 ? "w" : "b") : st.color);
   const per = tc.d ? tc.d * 864e5 : tc.b * 1000;
-  G = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), start: START, moves: [], sans: [], tc, cat: catOf(tc), rated: !!opts.rated, online: !!opts.online, placement: !!opts.placement, placementRound: opts.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style || "synapse", tag: bot.tag || "Balanced" }, me, clock: { w: per, b: per }, started: false, turnStart: now(), over: null, token: 1, premove: null, lowScore: 0, created: Date.now(), drawAsk: 0 };
+  G = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), start: START, moves: [], sans: [], tc, cat: catOf(tc), rated: !!opts.rated, online: !!opts.online, placement: !!opts.placement, placementRound: opts.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style || "synapse", tag: bot.tag || "Balanced" }, me, clock: { w: per, b: per }, started: false, turnStart: now(), over: null, token: 1, premoves: [], lowScore: 0, created: Date.now(), drawAsk: 0 };
   BS.sel = -1; BS.arrows = []; BS.userFlip = false; $("#bover").hidden = true;
   sfx("start"); go("play"); renderGamePanel(); renderBoard(); persistActive();
   if ($("#arenaView").getBoundingClientRect().top < 0 || innerWidth < 980) window.scrollTo({ top: 0 });
@@ -926,6 +1171,7 @@ function newGame(opts) {
 function remaining(c) { if (!G) return 0; let t = G.clock[c]; if (G.started && !G.over && turnOf(G) === c) t -= now() - G.turnStart; return Math.max(0, t); }
 let lastLowBeep = 0;
 function tickClocks() {
+  if (S.route === "watch") { tickWatch(); return; }
   if (!G || S.route !== "play") return;
   for (const c of ["w", "b"]) {
     const el = $("#clk-" + c); if (!el) continue; const ms = remaining(c);
@@ -955,7 +1201,7 @@ function applyMove(u, byBot) {
   if (st) { endGame(st === "checkmate" ? mover : null, st === "checkmate" ? "checkmate" : st === "stalemate" ? "stalemate" : st === "repetition" ? "threefold repetition" : st === "fifty" ? "50-move rule" : "insufficient material"); return true; }
   renderBoard(); renderGameMoves(); if (g.moves.length <= 3) renderGameCtl(); persistActive();
   if (turnOf(g) !== g.me) oppTurn();
-  else if (g.premove) { const p = g.premove; g.premove = null; R.loadGame(g.start, g.moves); const ok = R.legalMoves().some(x => R.mFrom(x) === p.from && R.mTo(x) === p.to); if (ok) setTimeout(() => { if (G === g && !g.over && turnOf(g) === g.me) playerMove(sqName(p.from) + sqName(p.to) + p.promo); }, 30); else renderBoard(); }
+  else if (g.premoves && g.premoves.length) { const p = g.premoves.shift(); R.loadGame(g.start, g.moves); const ok = R.legalMoves().some(x => R.mFrom(x) === p.from && R.mTo(x) === p.to); if (ok) setTimeout(() => { if (G === g && !g.over && turnOf(g) === g.me) { playerMove(sqName(p.from) + sqName(p.to) + p.promo); renderGameCtl(); } }, 30); else { g.premoves = []; renderBoard(); renderGameCtl(); } }
   return true;
 }
 function playerMove(u) { if (!G || G.over || turnOf(G) !== G.me) return; G.drawAsk = 0; if (!applyMove(u, false)) renderBoard(); else if (G && G.online && G.over) pubGame(); }
@@ -997,10 +1243,12 @@ function renderGamePanel() {
   const g = G, side = $("#side"); if (!g) return renderSetup();
   side.innerHTML = `<div class="sh"><h2>${g.placement ? `Rating placement · Game ${g.placementRound} of ${PLACEMENT_MATCHES}` : `${esc(g.bot.name)} · ${tcLabel(g.tc)}`}</h2><p>${g.placement ? `Synapse · ${CAT_NAME[g.cat]} placement match` : `${g.rated ? "Rated" : "Casual"} ${CAT_NAME[g.cat]} · ${g.online ? "Online" : esc(g.bot.tag || "Balanced")} · ${g.bot.elo}${g.online ? "" : " Elo"}`}</p></div><div class="sb">
     <div class="status" id="gstatus"></div>
+    <div class="engline" id="liveAn" hidden></div>
     <div class="moves" id="gmoves"></div>
     <div class="btns" id="gctl"></div>
+    <div class="btns" id="gpm" hidden></div>
   </div>`;
-  renderGameMoves(); renderGameCtl(); updateStatus();
+  renderGameMoves(); renderGameCtl(); updateStatus(); renderLive();
 }
 function moveListHtml(sans, cur, cls) {
   let h = ""; for (let i = 0; i < sans.length; i += 2) {
@@ -1009,12 +1257,14 @@ function moveListHtml(sans, cur, cls) {
   }
   return h || `<span></span><span style="color:var(--muted)">No moves yet</span><span></span>`;
 }
-function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length); el.scrollTop = el.scrollHeight; }
+function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length, G.assist && G.assistOn && LA.gid === G.id ? LA.cls : null); el.scrollTop = el.scrollHeight; }
 function renderGameCtl() {
   const el = $("#gctl"); if (!el || !G) return; const g = G;
+  if (g.over && $("#gpm")) $("#gpm").hidden = true;
   if (g.over) { const nextLabel = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : g.over.reason === "aborted" ? "Retry placement game" : "Next placement game") : "Rematch"; el.innerHTML = `<button class="btn" id="cRe">${nextLabel}</button><button class="btn" id="cNew">New game</button><button class="btn" id="cRv" ${g.recId && !g.placement ? "" : "disabled"}>Game review</button>`; $("#cRe").onclick = rematch; $("#cNew").onclick = () => { G = null; $("#bover").hidden = true; renderSetup(); renderBoard(); }; $("#cRv").onclick = () => openReview(g.recId, g.rec); return; }
   const early = g.moves.length < 2;
   el.innerHTML = `${early ? `<button class="btn" id="cAb">Abort</button>` : `<button class="btn" id="cRs">Resign</button><button class="btn" id="cDr">Offer draw</button>`}${g.rated || g.online ? "" : `<button class="btn" id="cTb">Takeback</button><button class="btn" id="cHi">Hint</button>`}${g.online && g.oppDraw === g.moves.length ? `<button class="btn" id="cAcc">Accept draw</button>` : ""}<button class="btn" id="cFl">Flip</button>`;
+  const pmEl = $("#gpm"); if (pmEl) { const pmH = (g.premoves && g.premoves.length && !g.over ? `<button class="btn" id="cPu">Undo premove (${g.premoves.length})</button><button class="btn" id="cPc">Clear premoves</button>` : "") + (g.assist ? `<button class="btn" id="cLa">${g.assistOn ? "Hide" : "Show"} analysis</button>` : ""); pmEl.innerHTML = pmH; pmEl.hidden = !pmH; }
   const q0 = x => el.querySelector(x);
   if (q0("#cAcc")) q0("#cAcc").onclick = () => { g.myDraw = g.moves.length; pubGame(); checkDraw(); };
   const q = s => el.querySelector(s);
@@ -1024,6 +1274,9 @@ function renderGameCtl() {
   if (q("#cTb")) q("#cTb").onclick = takeback;
   if (q("#cHi")) q("#cHi").onclick = hint;
   q("#cFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
+  if ($("#cPu")) $("#cPu").onclick = undoPremove;
+  if ($("#cPc")) $("#cPc").onclick = clearPremoves;
+  if ($("#cLa")) $("#cLa").onclick = () => { g.assistOn = !g.assistOn; LA.n = -1; BS.arrows = []; renderBoard(); renderGameCtl(); renderLive(); renderGameMoves(); };
 }
 async function offerDraw() {
   const g = G; if (!g || g.over || g.drawAsk) return;
@@ -1038,7 +1291,7 @@ async function offerDraw() {
   } catch (e) { toast("Couldn't reach the engine."); }
 }
 function takeback() {
-  const g = G; if (!g || g.over || g.rated || !g.moves.length) return; g.token++; g.premove = null;
+  const g = G; if (!g || g.over || g.rated || !g.moves.length) return; g.token++; g.premoves = [];
   do { g.moves.pop(); g.sans.pop(); } while (g.moves.length && turnOf(g) !== g.me);
   if (turnOf(g) !== g.me) { renderBoard(); renderGameMoves(); botTurn(); return; }
   g.turnStart = now(); BS.arrows = []; renderBoard(); renderGameMoves(); renderGameCtl(); updateStatus(); persistActive();
@@ -1129,7 +1382,7 @@ async function finishPlacementGame(g, rec, score, at) {
   await Store.clearActive();
 }
 async function endGame(winner, reason) {
-  const g = G; if (!g || g.over) return; g.token++; g.premove = null;
+  const g = G; if (!g || g.over) return; g.token++; g.premoves = [];
   if (g.started && reason !== "timeout" && reason !== "timeout vs insufficient material") { const c = turnOf(g); g.clock[c] = remaining(c); }
   g.over = { winner, reason }; BS.sel = -1;
   if (g.online) { if (reason === "aborted") g.res = { winner: null, reason }; else g.res = { winner, reason }; pubGame(); setPres({ st: "idle", matchId: null, q: null }); }
@@ -1181,7 +1434,7 @@ async function checkActive() {
   if (!a || a.none || !a.moves || G) return;
   const elapsed = Math.max(0, Date.now() - (a.savedAt || Date.now())), bot = botOf(a.bot.id, a.bot.elo);
   const ok = await confirmBox("Unfinished game", `You have a ${a.rated ? "rated" : "casual"} ${tcLabel(a.tc)} game against ${bot.name} (${bot.elo}). The clock kept running while you were away.`, "Resume", "Resign it");
-  G = { id: a.id, start: a.start || START, moves: a.moves.slice(), sans: a.sans.slice(), tc: a.tc, cat: a.cat, rated: a.rated, placement: !!a.placement, placementRound: a.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style, tag: bot.tag }, me: a.me, clock: Object.assign({}, a.clock), started: a.started, turnStart: now() - (a.started ? elapsed : 0), over: null, token: 1, premove: null, lowScore: 0, created: a.created, drawAsk: 0 };
+  G = { id: a.id, start: a.start || START, moves: a.moves.slice(), sans: a.sans.slice(), tc: a.tc, cat: a.cat, rated: a.rated, placement: !!a.placement, placementRound: a.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style, tag: bot.tag }, me: a.me, clock: Object.assign({}, a.clock), started: a.started, turnStart: now() - (a.started ? elapsed : 0), over: null, token: 1, premoves: [], lowScore: 0, created: a.created, drawAsk: 0 };
   go("play"); renderGamePanel(); renderBoard();
   if (!ok) { endGame(G.me === "w" ? "b" : "w", "resignation"); return; }
   if (G.started && remaining(turnOf(G)) <= 0) { flagFall(turnOf(G)); return; }
@@ -1483,17 +1736,20 @@ $("#meBtn").onclick = () => { if (Store.mode === "local") openSignIn(); else if 
 function go(route) { if (location.hash.slice(1) !== route) history.replaceState(null, "", "#" + route); S.route = route; renderRoute(); }
 function renderRoute() {
   if (typeof ON !== "undefined" && ON.ready) setTimeout(() => setPres({}), 0);
-  const r = S.route, arena = ["play", "review", "analysis"].includes(r);
+  const r = S.route, arena = ["play", "review", "analysis", "puzzles", "watch"].includes(r);
+  if (r !== "watch" && SP.id) stopWatching(true);
   $("#arenaView").hidden = !arena; for (const v of ["profile", "archive", "leaderboard"]) $("#" + v + "View").hidden = r !== v;
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === r || (r === "review" && a.dataset.r === "archive")));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === r || (r === "review" && a.dataset.r === "archive") || (r === "watch" && a.dataset.r === "play")));
   if (r !== "play") $("#bover").hidden = true;
   if (r === "play") { BS.arrows = []; G ? renderGamePanel() : renderSetup(); if (G && G.over) $("#bover").hidden = true; }
   else if (r === "review") { if (!RV) return go("archive"); reviewArrow(); renderReviewPanel(); }
   else if (r === "analysis") { renderAnalysisPanel(); anEval(); }
+  else if (r === "watch") { if (!SP.id) return go("play"); BS.arrows = []; renderWatchPanel(); }
+  else if (r === "puzzles") { BS.arrows = []; if (!PZ.cur && PZ.state !== "loading") nextPuzzle(); else renderPuzzlePanel(); }
   else if (r === "profile") renderProfile(); else if (r === "archive") renderArchive(); else if (r === "leaderboard") renderLeaderboard();
   if (arena) renderBoard();
 }
-window.addEventListener("hashchange", () => { const h = location.hash.slice(1) || "play"; const ok = ["play", "review", "analysis", "profile", "archive", "leaderboard"].includes(h) ? h : "play"; if (ok !== S.route) { S.route = ok; renderRoute(); } });
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1) || "play"; const ok = ["play", "review", "analysis", "profile", "archive", "leaderboard", "puzzles"].includes(h) || (h === "watch" && SP.id) ? h : "play"; if (ok !== S.route) { S.route = ok; renderRoute(); } });
 
 // ================= live data =================
 function onPlayer() { renderChips(); if (S.route === "profile") renderProfile(); if (S.route === "play" && !G) { const pb = $("#playBtn"); if (pb && !pb.disabled && $("#prev")) $("#prev").innerHTML = previewHtml(); else renderSetup(); } if (S.route === "leaderboard") renderLeaderboard(); renderBars(); }
@@ -1501,7 +1757,7 @@ let asked = false;
 let placementResetCache = null;
 async function boot() {
   let accountReady = false, latestGames = [];
-  S.route = ["play", "analysis", "profile", "archive", "leaderboard"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "play";
+  S.route = ["play", "analysis", "profile", "archive", "leaderboard", "puzzles"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "play";
   renderRoute();
   Eng.start().then(ok => { if (!ok) { $("#side").innerHTML = `<div class="sh"><h2>Engine unavailable</h2><p>The Synapse engine couldn't start in this browser. Try reloading the page.</p></div>`; return; } if (S.route === "play" && !G) renderSetup(); });
   await Store.init();

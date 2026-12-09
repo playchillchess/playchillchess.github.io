@@ -16,6 +16,84 @@ function mateIn(score) { // moves to mate from side to move POV, or 0
   const plies = MATE - Math.abs(score);
   return (score > 0 ? 1 : -1) * Math.ceil(plies / 2);
 }
+// ---- Synapse puzzle generator: self-play until someone slips, then keep positions with one clearly best move ----
+const PZ_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const PZ_VAL = [0, 100, 320, 330, 500, 900, 0];
+function pzMoveScore(m, ms) { // stm POV score after m, searched for ms
+  core.makeMove(m); const st = core.status(); let v;
+  if (st === "checkmate") v = MATE - 1; else if (st) v = 0; else v = -core.think({ depth: 0, time: ms, clock: null }, null).score;
+  core.unmakeMove(); return v;
+}
+function pzUnique(best, bestV, ms) { // gap to the second-best move
+  let second = -Infinity;
+  for (const m of core.legalMoves()) { if (core.moveUci(m) === best) continue; second = Math.max(second, pzMoveScore(m, ms)); }
+  return second;
+}
+function pzBuild(fen, base) {
+  core.loadGame(fen, base); const solver = core.side(), line = [];
+  if (core.legalMoves().length < 3) return null;
+  let mateLine = false, firstQuiet = false, firstCheck = false, firstCap = false, gain = 0;
+  for (let k = 0; k < 5; k++) {
+    if (core.status()) break;
+    const r = core.think({ depth: 0, time: 350, clock: null }, null);
+    if (!r.best) break;
+    const isMate = r.score > MATE - 1000;
+    if (k === 0) { if (r.score < 280) return null; mateLine = isMate; gain = r.score; }
+    else if (!isMate && r.score < 200) break;
+    if (core.legalMoves().length === 1 && k === 0) return null;
+    const second = pzUnique(r.best, r.score, 45);
+    const wp = v => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, v)))) - 1);
+    const unique = isMate ? second < MATE - 1000 : wp(r.score) - wp(second) >= 20;
+    if (!unique) { if (k === 0) return null; break; }
+    const m = core.parseUci(r.best), f = core.mFrom(m), t = core.mTo(m);
+    if (k === 0) { const cap = core.pieceAt(t); firstCap = !!cap; core.makeMove(m); firstCheck = core.inCheck(); core.unmakeMove(); firstQuiet = !firstCap && !firstCheck; }
+    line.push(r.best); core.makeMove(m);
+    if (core.status()) break;
+    if (!mateLine && k >= 1) break;               // material lines: two solver moves are enough
+    const rr = core.think({ depth: 0, time: 250, clock: null }, null);
+    if (!rr.best) break;
+    line.push(rr.best); core.makeMove(core.parseUci(rr.best));
+  }
+  if (line.length % 2 === 0) line.pop();             // finish on the solver's move
+  if (!line.length) return null;
+  // difficulty: how deep the engine has to look before it finds the first move and keeps it
+  core.loadGame(fen, base); let need = 9;
+  for (let d = 1; d <= 8; d++) { const r = core.think({ depth: d, time: 0, clock: null }, null); if (r.best === line[0]) { need = d; let stable = true; for (let e = d + 1; e <= Math.min(8, d + 2); e++) if (core.think({ depth: e, time: 0, clock: null }, null).best !== line[0]) { stable = false; break; } if (stable) break; need = 9; } }
+  const solverMoves = (line.length + 1) / 2;
+  let rating = 670 + 165 * need + 150 * (solverMoves - 1) + (firstQuiet ? 230 : 0) - (firstCheck ? 60 : 0) - (firstCap ? 110 : 0) + (mateLine ? 0 : 40) + Math.round((Math.random() - .5) * 120);
+  rating = Math.max(400, Math.min(3000, rating));
+  const themes = []; if (mateLine) themes.push("Mate in " + solverMoves); else themes.push(gain > 700 ? "Win big material" : "Win material");
+  if (firstQuiet) themes.push("Quiet move"); if (solverMoves >= 3 && !mateLine) themes.push("Long line"); if (firstCheck) themes.push("Check first");
+  return { fen, setup: base[base.length - 1], pre: base.slice(0, -1), line, rating, themes, color: solver ? "b" : "w" };
+}
+function genPuzzle(target, deadlineMs) {
+  const end = Date.now() + deadlineMs; let best = null, games = 0;
+  while (Date.now() < end && games < 40) {
+    games++;
+    const elo = Math.max(500, Math.min(2300, target - 250 + Math.round((Math.random() - .5) * 600)));
+    core.loadGame(PZ_START, []); const moves = []; let prev = 0;
+    for (let ply = 0; ply < 110 && Date.now() < end; ply++) {
+      if (core.status()) break;
+      const now = core.think({ depth: 0, time: 25, clock: null }, null).score;   // stm POV
+      if (ply >= 8 && now >= 280 && now + prev >= 200 && true) {
+        const fenNow = PZ_START, base = moves.slice();
+        const p = pzBuild(fenNow, base);
+        if (p && (!best || Math.abs(p.rating - target) < Math.abs(best.rating - target))) best = p;
+        if (best && Math.abs(best.rating - target) <= 180) return best;
+        core.loadGame(PZ_START, moves);
+        if (p) break;                                // one puzzle per game, then a fresh game
+      }
+      prev = now;
+      const last = moves.length ? moves[moves.length - 1] : null, lastTo = last ? (last.charCodeAt(2) - 97) + 16 * (last.charCodeAt(3) - 49) : -1;
+      const r = humanPlay(core, { elo, time: 30, style: "synapse", lastTo, moves: moves.slice(), fen: PZ_START, clock: null });
+      core.loadGame(PZ_START, moves);
+      if (!r || !r.best) break; const m = core.parseUci(r.best); if (!m) break;
+      core.makeMove(m); moves.push(r.best);
+    }
+  }
+  return best;
+}
+
 self.onmessage = (ev) => {
   const d = ev.data;
   try {
@@ -56,6 +134,11 @@ self.onmessage = (ev) => {
         postMessage({ id: d.id, type: "progress", done: i + 1, of: n + 1 });
       }
       postMessage({ id: d.id, type: "done", evals, bests, sacs, mates });
+      return;
+    }
+    if (d.cmd === "puzzle") {
+      const p = genPuzzle(Math.max(400, Math.min(2900, +d.target || 1500)), Math.max(3000, Math.min(30000, +d.time || 15000)));
+      postMessage({ id: d.id, type: "done", puzzle: p ? { m: p.pre.concat([p.setup]).join(" "), l: p.line.join(" "), r: p.rating, t: p.themes } : null });
       return;
     }
     postMessage({ id: d.id, type: "error", msg: "unknown command" });
