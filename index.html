@@ -1005,7 +1005,7 @@ function classify(rec, data) {
     const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / window.length;
     return Math.max(0.5, Math.min(12, Math.sqrt(variance)));
   });
-  const firstMover = (rec.start || START).trim().split(/\\s+/)[1] === "b" ? "b" : "w";
+  const firstMover = (rec.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w";
   for (let i = 0; i < rec.moves.length; i++) {
     const mover = i % 2 === 0 ? firstMover : firstMover === "w" ? "b" : "w";
     const sg = mover === "w" ? 1 : -1;
@@ -1086,7 +1086,7 @@ function renderReviewPanel() {
 function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return; el.innerHTML = moveListHtml(RV.rec.sans, RV.ply, RV.data && RV.data.cls); el.querySelectorAll("[data-ply]").forEach(s => s.onclick = () => reviewGo(+s.dataset.ply)); const c = el.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" }); }
 function renderReviewInfo() {
   const el = $("#rvinfo"); if (!el || !RV) return; const d = RV.data; if (!d) { el.innerHTML = ""; return; }
-  const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }; d.cls.forEach((c, i) => { const s = i % 2 ? "b" : "w"; cnt[s][c] = (cnt[s][c] || 0) + 1; });
+  const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
   el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)}</span></div></div>
     <div class="status" style="margin-top:10px">${curTxt}</div>
