@@ -636,7 +636,7 @@ function renderSetup() {
   side.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { st.tc = JSON.parse(b.dataset.tc); st.cat = catOf(st.tc); saveSetup(); renderSetup(); renderBars(); });
   $("#cSet").onclick = () => { const m = Math.max(.25, Math.min(180, +$("#cMin").value || 5)), i = Math.max(0, Math.min(180, Math.round(+$("#cInc").value || 0))); st.tc = { b: Math.round(m * 60), i }; st.cat = catOf(st.tc); saveSetup(); renderSetup(); };
   side.querySelectorAll("[data-bot]").forEach(b => b.onclick = () => { st.bot = b.dataset.bot; saveSetup(); renderSetup(); renderBars(); });
-  const setElo = v => { if (st.bot !== "synapse") return; v = Math.max(100, Math.min(3300, Math.round(v / 50) * 50)); st.botElo[st.bot] = v; const er = $("#eloR"); er.value = v; $("#eloV").textContent = v; $("#eloW").textContent = eloWord(v); side.querySelector(`[data-e="${st.bot}"]`).textContent = v; $("#prev").innerHTML = previewHtml(); saveSetup(); renderBars(); };
+  const setElo = v => { if (st.bot !== "synapse") return; v = Math.max(100, Math.min(3300, Math.round(v / 50) * 50)); st.botElo[st.bot] = v; const er = $("#eloR"); er.value = v; $("#eloV").textContent = v; $("#eloW").textContent = eloWord(v); side.querySelector(`[data-e="${st.bot}"]`).textContent = v; const preview = $("#prev"); if (preview) preview.innerHTML = previewHtml(); saveSetup(); renderBars(); };
   const er = $("#eloR"); if (er) er.oninput = () => setElo(+er.value);
   side.querySelectorAll("[data-pe]").forEach(b => b.onclick = () => setElo(+b.dataset.pe));
   side.querySelectorAll("[data-col]").forEach(b => b.onclick = () => { st.color = b.dataset.col; saveSetup(); renderSetup(); renderBoard(); });
@@ -918,7 +918,7 @@ function moveListHtml(sans, cur, cls) {
 function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length); el.scrollTop = el.scrollHeight; }
 function renderGameCtl() {
   const el = $("#gctl"); if (!el || !G) return; const g = G;
-  if (g.over) { const nextLabel = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : "Next placement game") : "Rematch"; el.innerHTML = `<button class="btn" id="cRe">${nextLabel}</button><button class="btn" id="cNew">New game</button><button class="btn" id="cRv" ${g.recId ? "" : "disabled"}>Game review</button>`; $("#cRe").onclick = rematch; $("#cNew").onclick = () => { G = null; $("#bover").hidden = true; renderSetup(); renderBoard(); }; $("#cRv").onclick = () => openReview(g.recId, g.rec); return; }
+  if (g.over) { const nextLabel = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : "Next placement game") : "Rematch"; el.innerHTML = `<button class="btn" id="cRe">${nextLabel}</button><button class="btn" id="cNew">New game</button><button class="btn" id="cRv" ${g.recId && !g.placement ? "" : "disabled"}>Game review</button>`; $("#cRe").onclick = rematch; $("#cNew").onclick = () => { G = null; $("#bover").hidden = true; renderSetup(); renderBoard(); }; $("#cRv").onclick = () => openReview(g.recId, g.rec); return; }
   const early = g.moves.length < 2;
   el.innerHTML = `${early ? `<button class="btn" id="cAb">Abort</button>` : `<button class="btn" id="cRs">Resign</button><button class="btn" id="cDr">Offer draw</button>`}${g.rated || g.online ? "" : `<button class="btn" id="cTb">Takeback</button><button class="btn" id="cHi">Hint</button>`}${g.online && g.oppDraw === g.moves.length ? `<button class="btn" id="cAcc">Accept draw</button>` : ""}<button class="btn" id="cFl">Flip</button>`;
   const q0 = x => el.querySelector(x);
@@ -1058,7 +1058,7 @@ function showOver(g, rec) {
   const placementInfo = g.placement ? (rec && rec.placementComplete ? `<div class="delta up">${rec.placementElo}</div><p>Estimated online rating after three placement games</p>` : rec ? `<p style="margin-top:10px">Placement game ${rec.placementGame} of ${PLACEMENT_MATCHES} complete. ${PLACEMENT_MATCHES - rec.placementGame} more to establish your rating.</p>` : `<p style="margin-top:10px">Placement game cancelled. No progress was recorded.</p>`) : "";
   const nextAction = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : rec ? "Next placement game" : "Retry placement game") : "Rematch";
   $("#gocard").innerHTML = `<h2>${title}</h2><p>${esc(o.reason === "aborted" ? "No rating change" : "by " + o.reason)}</p>${g.placement ? placementInfo : d != null ? `<div class="delta ${d >= 0 ? "up" : "dn"}">${d >= 0 ? "+" : ""}${d}</div><p>${CAT_NAME[g.cat]} ${Math.round(rec.ratingAfter)}</p>` : rec ? `<p style="margin-top:10px">Casual game</p>` : ""}
-    <div class="btns" style="margin-top:16px"><button class="btn" id="oRv" ${rec ? "" : "disabled"}>Review</button><button class="btn" id="oRe">${nextAction}</button><button class="btn" id="oX">Close</button></div>`;
+    <div class="btns" style="margin-top:16px"><button class="btn" id="oRv" ${rec && !g.placement ? "" : "disabled"}>Review</button><button class="btn" id="oRe">${nextAction}</button><button class="btn" id="oX">Close</button></div>`;
   $("#bover").hidden = false;
   $("#oRe").onclick = rematch; $("#oX").onclick = () => $("#bover").hidden = true; if (rec) $("#oRv").onclick = () => openReview(rec.id, rec);
 }
@@ -1158,6 +1158,7 @@ function classify(rec, data) {
 }
 function openReview(id, rec) {
   rec = rec || S.games.find(x => x.id === id); if (!rec) { toast("That game hasn't synced yet. Try again in a moment."); return; }
+  if (rec.placement) { toast("Placement reviews are processed privately."); return; }
   const cached = rec.review && rec.review.v === 3
     && Array.isArray(rec.review.evals) && rec.review.evals.length === rec.moves.length + 1
     && Array.isArray(rec.review.cls) && rec.review.cls.length === rec.moves.length
