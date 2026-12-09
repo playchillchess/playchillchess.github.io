@@ -918,7 +918,7 @@ function moveListHtml(sans, cur, cls) {
 function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length); el.scrollTop = el.scrollHeight; }
 function renderGameCtl() {
   const el = $("#gctl"); if (!el || !G) return; const g = G;
-  if (g.over) { const nextLabel = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : "Next placement game") : "Rematch"; el.innerHTML = `<button class="btn" id="cRe">${nextLabel}</button><button class="btn" id="cNew">New game</button><button class="btn" id="cRv" ${g.recId && !g.placement ? "" : "disabled"}>Game review</button>`; $("#cRe").onclick = rematch; $("#cNew").onclick = () => { G = null; $("#bover").hidden = true; renderSetup(); renderBoard(); }; $("#cRv").onclick = () => openReview(g.recId, g.rec); return; }
+  if (g.over) { const nextLabel = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : g.over.reason === "aborted" ? "Retry placement game" : "Next placement game") : "Rematch"; el.innerHTML = `<button class="btn" id="cRe">${nextLabel}</button><button class="btn" id="cNew">New game</button><button class="btn" id="cRv" ${g.recId && !g.placement ? "" : "disabled"}>Game review</button>`; $("#cRe").onclick = rematch; $("#cNew").onclick = () => { G = null; $("#bover").hidden = true; renderSetup(); renderBoard(); }; $("#cRv").onclick = () => openReview(g.recId, g.rec); return; }
   const early = g.moves.length < 2;
   el.innerHTML = `${early ? `<button class="btn" id="cAb">Abort</button>` : `<button class="btn" id="cRs">Resign</button><button class="btn" id="cDr">Offer draw</button>`}${g.rated || g.online ? "" : `<button class="btn" id="cTb">Takeback</button><button class="btn" id="cHi">Hint</button>`}${g.online && g.oppDraw === g.moves.length ? `<button class="btn" id="cAcc">Accept draw</button>` : ""}<button class="btn" id="cFl">Flip</button>`;
   const q0 = x => el.querySelector(x);
@@ -1026,6 +1026,8 @@ async function endGame(winner, reason) {
   const score = winner === null ? .5 : winner === g.me ? 1 : 0, at = Date.now();
   const rec = { kind: "game", schema: SCHEMA, id: g.id, start: g.start, moves: g.moves.slice(), sans: g.sans.slice(), tc: g.tc, cat: g.cat, rated: g.rated, bot: { id: g.bot.id, name: g.bot.name, elo: g.bot.elo, style: g.bot.style || "synapse" }, me: g.me, result: winner === "w" ? "1-0" : winner === "b" ? "0-1" : "1/2-1/2", score, reason, created: g.created, ended: at, durationMs: at - g.created, clocks: { w: Math.round(g.clock.w), b: Math.round(g.clock.b) } };
   if (g.placement) {
+    $("#gocard").innerHTML = `<h2>Game complete</h2><p>Running a private Synapse review and updating your placement…</p>`;
+    $("#bover").hidden = false;
     try { await finishPlacementGame(g, rec, score, at); }
     catch (e) { console.error(e); toast("The placement result could not be saved. Please try again."); }
     g.recId = rec.id; g.rec = rec; showOver(g, rec); renderGameCtl();
