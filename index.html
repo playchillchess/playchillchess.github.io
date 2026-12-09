@@ -972,7 +972,7 @@ function renderLive() {
   const n = LA.at.length, c = LA.cls[n - 1], last = n ? g.sans[n - 1] : null;
   const lastTxt = last && c ? `<div style="margin-top:4px">${clsBadge(c)} Last move ${esc(last)}: ${CLS[c] ? CLS[c][2] : c}${LA.lastDrop >= 10 ? ` (−${Math.round(LA.lastDrop)}% win chance)` : ""}</div>` : "";
   let eloTxt = "";
-  if (g.showElo) { const first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w", ew = estElo(LA.evals, "w", first), eb = estElo(LA.evals, "b", first), nm = c => c === g.me ? "You" : esc(g.bot.name);
+  if (g.showElo) { const first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w", ew = estElo(LA.evals, "w", first, null, LA.cls), eb = estElo(LA.evals, "b", first, null, LA.cls), nm = c => c === g.me ? "You" : esc(g.bot.name);
     eloTxt = `<div class="acc" style="margin:0 0 6px"><div><b>${ew ?? "…"}</b><span>${nm("w")} (White) est. Elo</span></div><div><b>${eb ?? "…"}</b><span>${nm("b")} (Black) est. Elo</span></div></div>`; }
   el.hidden = !(lastTxt || eloTxt); el.innerHTML = eloTxt + lastTxt;
 }
@@ -1385,9 +1385,12 @@ const lerpTable = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let k = 1; 
 // Placement scales are deliberately strict: one clean game proves less than a whole rating history, so even a
 // blunder-free game tops out around 1700 on the blunder view and accuracy maps lower than in game review.
 const PL_ACC_ELO = [[0, 100], [50, 300], [60, 500], [70, 750], [80, 1050], [85, 1250], [90, 1550], [93, 1800], [95, 2050], [97, 2350], [99, 2700], [100, 2900]];
-const BLUNDER_ELO = [[0, 1700], [0.5, 1450], [1, 1250], [1.8, 1050], [2.7, 900], [3.2, 800], [4.5, 600], [6, 400], [9, 200]];
-const MISTAKE_ELO = [[0, 1900], [0.5, 1700], [1, 1500], [2, 1250], [3, 1050], [4.5, 850], [6, 650], [8, 400], [11, 200]];
-const GOOD_ELO = [[0, 100], [0.3, 350], [0.45, 650], [0.55, 900], [0.65, 1150], [0.75, 1450], [0.85, 1800], [0.92, 2150], [1, 2600]];
+// Calibrated so a typical ~1000 player (per 40 moves: ~3 blunders, ~3 mistakes, ~4 inaccuracies, ~45% best/excellent
+// outside book) lands near 1000 on every view. Checked against a real 1000-bot game: bot 82.5% acc, 0 blunders,
+// 1 mistake, 5 inaccuracies in 16 moves must read ~1000, not 1500.
+const BLUNDER_ELO = [[0, 1700], [0.5, 1550], [1, 1400], [2, 1200], [3, 1000], [4, 850], [5.5, 650], [7, 450], [10, 200]];
+const MISTAKE_ELO = [[0, 1900], [1, 1650], [2, 1450], [3, 1300], [4, 1150], [5, 1000], [7, 800], [9, 600], [12, 350], [16, 200]];
+const GOOD_ELO = [[0, 100], [0.25, 450], [0.35, 750], [0.45, 1000], [0.55, 1250], [0.65, 1500], [0.75, 1750], [0.85, 2050], [0.92, 2350], [1, 2700]];
 // Synapse's own judgement: average centipawn loss against its evaluations (strict placement scale).
 const ACPL_ELO = [[0, 2200], [15, 1900], [25, 1650], [35, 1400], [50, 1150], [70, 900], [100, 650], [150, 400], [250, 200]];
 function placementPerf(evals, cls, side, first, acc) {
@@ -1708,7 +1711,8 @@ function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return;
 // 3) Real blunders/mistakes (in undecided positions) cost extra, and short games are pulled toward 1000.
 const ELO_MAP = [[0, 150], [40, 250], [50, 450], [60, 700], [70, 1000], [75, 1200], [80, 1450], [85, 1750], [90, 2100], [93, 2350], [95, 2550], [97, 2800], [100, 3100]];
 function accToElo(a) { a = Math.max(0, Math.min(100, a)); for (let k = 1; k < ELO_MAP.length; k++) { const [a1, e1] = ELO_MAP[k - 1], [a2, e2] = ELO_MAP[k]; if (a <= a2) return e1 + (e2 - e1) * (a - a1) / (a2 - a1); } return 3100; }
-function estElo(evals, side, first, acc) {
+function estElo(evals, side, first, acc, cls) {
+  if (cls && cls.length) { const p = placementPerf(evals, cls, side, first, acc != null ? acc : 75); if (p) return Math.round(p.elo / 25) * 25; }
   let wsum = 0, asum = 0, n = 0, bl = 0, mi = 0;
   for (let i = 0; i + 1 < evals.length; i++) {
     if (evals[i] == null || evals[i + 1] == null) continue;
@@ -1731,7 +1735,7 @@ function renderReviewInfo() {
   const el = $("#rvinfo"); if (!el || !RV) return; const d = RV.data; if (!d) { el.innerHTML = ""; return; }
   const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "miss", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
-  const eMe = estElo(d.evals, r.me, firstMover, d.acc[r.me]), eOp = estElo(d.evals, op, firstMover, d.acc[op]);
+  const eMe = estElo(d.evals, r.me, firstMover, d.acc[r.me], d.cls), eOp = estElo(d.evals, op, firstMover, d.acc[op], d.cls);
   el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)} accuracy</span></div></div>
     <div class="acc"><div><b>${eMe ?? "–"}</b><span>Your estimated Elo</span></div><div><b>${eOp ?? "–"}</b><span>${esc(r.bot.name)} estimated Elo</span></div></div>
     <div style="font-size:12px;color:var(--muted);line-height:1.5">Estimated Elo is how strongly each side played this game, judged by full-strength Synapse (average centipawn loss, accuracy and blunders). Accuracy uses Lichess's formula: each move scored by how much winning chance it lost, combined with a harmonic mean so blunders weigh heavily.</div>
