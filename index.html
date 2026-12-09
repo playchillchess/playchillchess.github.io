@@ -536,7 +536,7 @@ function renderBars() {
   tickClocks();
 }
 function renderEvalBar() {
-  const live = S.route === "play" && G && G.assist && G.assistOn && LA.eval && LA.gid === G.id && LA.n === G.moves.length ? LA.eval : null;
+  const live = S.route === "play" && G && G.assist && G.assistOn && G.showEv && LA.eval && LA.gid === G.id && LA.n === G.moves.length ? LA.eval : null;
   const show = (S.route === "review" && RV && RV.data) || (S.route === "analysis" && AN.eval) || !!live;
   $("#ebar").hidden = !show; if (!show) return;
   let cp = 0, mate = 0;
@@ -758,9 +758,9 @@ function startOnline(id, m, initiator) {
   clearInterval(ON.qTimer); const me = Store.uid, opp = m.players.find(u => u !== me), myColor = m.white === me ? "w" : "b";
   const oppR = m.ratings[opp] || { r: 1200, rd: 200 };
   const bot = { id: "human", name: String(m.names[opp] || "Player").slice(0, 20), elo: Math.round(+oppR.r || 1200), col: "#9fd3f5", tag: "Online", style: "synapse" };
-  if (m.assist) bot.tag = "Friend game";
-  newGame({ bot, tc: m.tc, me: myColor, rated: !m.assist, online: true });
-  Object.assign(G, { assist: !!m.assist, assistOn: true, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
+  if (m.challenger) bot.tag = "Friend game";
+  newGame({ bot, tc: m.tc, me: myColor, rated: !(m.assist || m.casual), online: true });
+  Object.assign(G, { assist: !!m.assist, assistOn: true, showEv: !!m.assist && m.ev !== false, showAn: !!m.assist && m.an !== false, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
   if (ON.mUnsub) ON.mUnsub();
   ON.mUnsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => { if (s.exists()) syncOnline(s.data()); }, e => console.error(e));
   clearInterval(ON.hbTimer); ON.hbTimer = setInterval(() => { if (!G || !G.online || G.over || G.gid !== id) { clearInterval(ON.hbTimer); return; } FB.updateDoc(FB.doc(FB.db, "matches", id), { ["hb." + me]: Date.now() }).catch(() => {}); checkGone(); }, 10000);
@@ -876,25 +876,36 @@ function initFriends() {
 function challengeFriend(uid) {
   if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
   const tc = S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc, nm = esc((f.names && f.names[uid]) || "your friend");
-  modal(`<h2>Challenge ${nm}</h2><p>${esc(tcLabel(tc))}. Pick how you want to play.</p><div class="btns" style="flex-direction:column;align-items:stretch"><button class="btn big" id="chA" style="font-size:15px;padding:10px">Casual · eval bar + live analysis</button><button class="btn" id="chR">Rated · no engine help</button><button class="btn" id="chX">Cancel</button></div><p style="font-size:13px;color:var(--muted)">With live analysis on, both of you see Synapse's evaluation and best line during the game, so it doesn't count for rating.</p>`, b => {
-    b.querySelector("#chA").onclick = () => { closeModal(); sendChallenge(uid, true); };
-    b.querySelector("#chR").onclick = () => { closeModal(); sendChallenge(uid, false); };
+  const tcs = [[60,0],[180,0],[180,2],[300,0],[300,3],[600,0],[600,5],[900,10],[1800,0]];
+  const cur = JSON.stringify([tc.b, tc.i]);
+  modal(`<h2>Challenge ${nm}</h2>
+    <div class="lab">Time control</div><select id="chTc" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:15px">${tcs.map(([b, i]) => `<option value="${b},${i}" ${JSON.stringify([b, i]) === cur ? "selected" : ""}>${esc(tcLabel({ b, i }))}</option>`).join("")}${tcs.some(x => JSON.stringify(x) === cur) ? "" : `<option value="${tc.b},${tc.i}" selected>${esc(tcLabel(tc))}</option>`}</select>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="chEv" checked> Evaluation bar</label>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="chAn" checked> Live analysis after every move (best line, arrow, move labels)</label>
+    <div class="lab" style="margin-top:12px">Game type</div><div class="seg"><button data-rt="0" class="on">Casual</button><button data-rt="1">Rated</button></div>
+    <p id="chNote" style="font-size:13px;color:var(--muted)"></p>
+    <div class="btns"><button class="btn" id="chX">Cancel</button><button class="btn big" id="chGo" style="font-size:15px;padding:10px">Send challenge</button></div>`, b => {
+    let rated = false; const ev = b.querySelector("#chEv"), an = b.querySelector("#chAn"), rb = [...b.querySelectorAll("[data-rt]")], note = b.querySelector("#chNote");
+    const sync = () => { const help = ev.checked || an.checked; if (help) rated = false; rb.forEach(x => { x.classList.toggle("on", (x.dataset.rt === "1") === rated); x.disabled = x.dataset.rt === "1" && help; }); note.textContent = help ? "Rated is off while the eval bar or live analysis is on, so nobody gains rating with engine help." : rated ? "Counts for both players' ratings." : "Doesn't affect ratings."; };
+    ev.onchange = an.onchange = sync; rb.forEach(x => x.onclick = () => { if (x.disabled) return; rated = x.dataset.rt === "1"; sync(); }); sync();
     b.querySelector("#chX").onclick = closeModal;
+    b.querySelector("#chGo").onclick = () => { const [tb, ti] = b.querySelector("#chTc").value.split(",").map(Number); closeModal(); sendChallenge(uid, { ev: ev.checked, an: an.checked, rated: rated && !ev.checked && !an.checked, tc: { b: tb, i: ti } }); };
   });
 }
-function sendChallenge(uid, assist) {
+function sendChallenge(uid, o) {
+  o = o || {}; const assist = !!(o.ev || o.an);
   if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
-  const tc = S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc, cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
+  const tc = o.tc || (S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc), cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
   const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
-  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist: !!assist, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
-  FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + (assist ? " casual with live analysis" : " rated") + ". Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
+  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist, ev: !!o.ev, an: !!o.an, casual: !o.rated, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
+  FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + (o.rated ? " rated" : " casual") + (assist ? " with " + [o.ev && "eval bar", o.an && "live analysis"].filter(Boolean).join(" + ") : "") + ". Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
 }
 function handleChallenge(m) {
   if (!m || !m.challenger) return; const me = Store.uid;
   if (m.status === "challenge" && m.challenged === me && !ON.seen[m.id] && Date.now() - m.created < 60000 && !(G && !G.over)) {
     ON.seen[m.id] = 1;
-    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to ${m.assist ? "a casual " + tcLabel(m.tc) + " game with the eval bar and live analysis on" : "a rated " + tcLabel(m.tc) + " game"}.`, "Accept", "Decline").then(ok => {
+    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to ${(m.casual || m.assist ? "a casual " : "a rated ") + tcLabel(m.tc) + " game"}${m.assist ? " with " + [m.ev !== false && "the eval bar", m.an !== false && "live analysis"].filter(Boolean).join(" and ") + " on" : ""}.`, "Accept", "Decline").then(ok => {
       if (!ok || (G && !G.over)) { FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "declined" }).catch(() => {}); return; }
       FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "active", accepted: true }).then(() => { if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, Object.assign({}, m, { status: "active" }), false); }).catch(frErr);
     });
@@ -933,13 +944,13 @@ function liveAnalyze() {
       LA.cls[n - 1] = drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : drop <= 2 ? "best" : "good"; LA.lastDrop = drop;
     }
     const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49);
-    BS.arrows = r.best && !g.over ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : [];
+    BS.arrows = r.best && !g.over && g.showAn ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : [];
     renderEvalBar(); drawArrows(); renderLive(); renderGameMoves();
   }).catch(() => {});
 }
 function renderLive() {
   const el = $("#liveAn"); if (!el) return; const g = G;
-  if (!g || !g.assist) { el.hidden = true; return; } el.hidden = false;
+  if (!g || !g.assist || !g.showAn) { el.hidden = true; return; } el.hidden = false;
   if (!g.assistOn) { el.innerHTML = `<b>Analysis hidden</b>Press "Show analysis" to bring it back.`; return; }
   const e = LA.eval; if (!e || LA.gid !== g.id) { el.innerHTML = `<b>…</b>Synapse is looking at the position`; return; }
   if (e.status) { el.innerHTML = `<b>${e.status === "checkmate" ? "Checkmate" : "Draw"}</b>`; return; }
@@ -997,7 +1008,7 @@ function renderWatchPanel() {
   if (!m) { side.innerHTML = `<div class="sh"><h2>Opening game…</h2><p>Connecting to the live game.</p></div><div class="sb"><button class="btn" id="wX">Back</button></div>`; $("#wX").onclick = () => stopWatching(); return; }
   const nm = u => esc(String((m.names || {})[u] || "Player")), mv = Array.isArray(m.moves) ? m.moves : [], sans = sansOf(START, mv);
   const st = m.res ? resultText({ winner: m.res.winner === "w" || m.res.winner === "b" ? m.res.winner : null, reason: String(m.res.reason || "agreement") }) : m.status === "void" || m.status === "declined" ? "Game cancelled" : m.status === "challenge" ? "Waiting for the challenge to be accepted" : (mv.length % 2 ? "Black" : "White") + " to move";
-  side.innerHTML = `<div class="sh"><h2>${nm(m.white)} vs ${nm(m.black)}</h2><p>Spectating · ${esc(tcLabel(m.tc))} ${m.assist ? "casual (live analysis on)" : "rated"} ${CAT_NAME[m.cat] || ""}</p></div><div class="sb">
+  side.innerHTML = `<div class="sh"><h2>${nm(m.white)} vs ${nm(m.black)}</h2><p>Spectating · ${esc(tcLabel(m.tc))} ${m.assist || m.casual ? "casual" : "rated"} ${CAT_NAME[m.cat] || ""}</p></div><div class="sb">
     <div class="status">${esc(st)}</div>
     <div class="moves" id="wmoves">${moveListHtml(sans, sans.length)}</div>
     <div class="btns"><button class="btn" id="wFl">Flip</button>${m.res ? `<button class="btn" id="wAn">Analyze</button>` : ""}<button class="btn" id="wX">Stop watching</button></div>
@@ -1257,7 +1268,7 @@ function moveListHtml(sans, cur, cls) {
   }
   return h || `<span></span><span style="color:var(--muted)">No moves yet</span><span></span>`;
 }
-function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length, G.assist && G.assistOn && LA.gid === G.id ? LA.cls : null); el.scrollTop = el.scrollHeight; }
+function renderGameMoves() { const el = $("#gmoves"); if (!el || !G) return; el.innerHTML = moveListHtml(G.sans, G.sans.length, G.assist && G.assistOn && G.showAn && LA.gid === G.id ? LA.cls : null); el.scrollTop = el.scrollHeight; }
 function renderGameCtl() {
   const el = $("#gctl"); if (!el || !G) return; const g = G;
   if (g.over && $("#gpm")) $("#gpm").hidden = true;
