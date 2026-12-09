@@ -1375,29 +1375,44 @@ async function hint() {
 function rematch() { const g = G; if (!g) return; if (g.placement) { G = null; $("#bover").hidden = true; if (S.player && S.player.placement && S.player.placement.complete) joinQueue(); else startPlacementGame(); return; } if (g.online) { G = null; $("#bover").hidden = true; S.setup.tc = g.tc; joinQueue(); return; } newGame({ bot: botOf(g.bot.id, g.bot.elo), tc: g.tc, me: g.me === "w" ? "b" : "w", rated: g.rated }); }
 
 // ================= game end + rating =================
+// Strict play-quality estimate for placement. Research on real games: players under ~1200 average ~3.2
+// blunders per game each, under ~1500 ~2.7, and the count keeps falling with rating (Lichess/ChessMathNerd
+// samples, ACPL-vs-rating studies). Typical beginner errors are hanging pieces, missing the opponent's
+// blunder ("miss") and walking into tactics, so blunders and misses weigh most. Four views, each mapped to Elo:
+// accuracy, blunders+misses per 40 moves, mistakes per 40 moves, and share of best/excellent moves.
+// Moves in already-decided positions count 25%. The final number leans toward the weakest view.
+const lerpTable = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let k = 1; k < t.length; k++) if (x <= t[k][0]) { const [x1, y1] = t[k - 1], [x2, y2] = t[k]; return y1 + (y2 - y1) * (x - x1) / (x2 - x1); } return t[t.length - 1][1]; };
+const BLUNDER_ELO = [[0, 2900], [0.2, 2600], [0.5, 2250], [1, 1900], [1.8, 1600], [2.7, 1300], [3.2, 1050], [4.5, 750], [6, 450], [9, 200]];
+const MISTAKE_ELO = [[0, 2900], [0.3, 2700], [0.8, 2350], [1.5, 2000], [2.5, 1700], [3.5, 1400], [4.5, 1100], [6, 800], [8, 450], [11, 200]];
+const GOOD_ELO = [[0, 150], [0.25, 400], [0.35, 750], [0.45, 1050], [0.55, 1350], [0.65, 1700], [0.75, 2100], [0.85, 2500], [0.95, 2900], [1, 3000]];
+function placementPerf(evals, cls, side, first, acc) {
+  let n = 0, wsum = 0, bl = 0, mi = 0, good = 0;
+  for (let i = 0; i < cls.length; i++) {
+    const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
+    const sg = mover === "w" ? 1 : -1, before = winPct(sg * evals[i]), w = before > 90 || before < 10 ? 0.25 : 1, c = cls[i];
+    n++; wsum += w;
+    if (c === "blunder" || c === "miss") bl += w; else if (c === "mistake") mi += w; else if (c === "inaccuracy") mi += 0.35 * w;
+    if (["brilliant", "great", "best", "excellent", "book"].includes(c)) good += w;
+  }
+  if (n < 6 || wsum < 3) return null;
+  const per40 = 40 / wsum;
+  const views = { acc: accToElo(acc), blunders: lerpTable(BLUNDER_ELO, bl * per40), mistakes: lerpTable(MISTAKE_ELO, mi * per40), best: lerpTable(GOOD_ELO, good / wsum) };
+  const avg = 0.35 * views.acc + 0.3 * views.blunders + 0.15 * views.mistakes + 0.2 * views.best;
+  const lo = Math.min(views.acc, views.blunders, views.best);
+  let elo = 0.7 * avg + 0.3 * lo;                                // strict: lean toward the weakest part of the game
+  const conf = Math.min(1, wsum / 25); elo = 900 + (elo - 900) * conf;   // short games say less
+  return { elo: Math.round(Math.max(100, Math.min(3000, elo))), n, views, blunders: bl, mistakes: mi };
+}
 async function finishPlacementGame(g, rec, score, at) {
   const p = S.player;
   if (!p) return;
-  // Quick private review of every move: accuracy, average centipawn loss, blunders/mistakes.
-  let perf = null, myMoves = 0;
+  // Private review of every move, then a strict play-quality estimate (see placementPerf).
+  let perf = null, myMoves = 0, prof = null;
   try {
-    const review = await Eng.call({ cmd: "review", fen: g.start, moves: g.moves, time: 90 });
-    const result = classify(rec, review), clip = v => Math.max(-1000, Math.min(1000, v));
-    const first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w";
-    let lossSum = 0, blunders = 0, mistakes = 0;
-    for (let i = 0; i < g.moves.length; i++) {
-      const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== g.me) continue;
-      const sg = mover === "w" ? 1 : -1, loss = Math.max(0, sg * (clip(review.evals[i]) - clip(review.evals[i + 1])));
-      lossSum += loss; myMoves++; if (loss >= 300) blunders++; else if (loss >= 100) mistakes++;
-    }
-    const acpl = myMoves ? lossSum / myMoves : 100, acc = Number(result.acc[g.me]) || 0;
-    // ACPL -> rating: rating ~ 3100 * e^(-0.01 * ACPL) (published community fit); accuracy -> rating on the
-    // same scale via Lichess accuracy bands; each blunder/mistake beyond the expected count costs extra.
-    const fromAcpl = 3100 * Math.exp(-0.01 * acpl);
-    const fromAcc = 3100 * Math.exp(-0.01 * Math.max(0, (100 - acc) * 2.2));
-    const expectedErr = Math.max(0.5, myMoves * 0.06);
-    perf = 0.5 * fromAcpl + 0.5 * fromAcc - 60 * Math.max(0, blunders - expectedErr / 2) - 20 * Math.max(0, mistakes - expectedErr);
-    perf = Math.max(100, Math.min(3200, perf));
+    const review = await Eng.call({ cmd: "review", fen: g.start, moves: g.moves, timeMin: 180, timeMax: 260 });
+    const result = classify(rec, review), first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w";
+    prof = placementPerf(review.evals, result.cls, g.me, first, Number(result.acc[g.me]) || 0);
+    if (prof) { perf = prof.elo; myMoves = prof.n; }
   } catch (e) { console.warn("Placement quick review unavailable; using the game result only.", e); }
 
   const current = p.placement || newPlacement();
@@ -1407,7 +1422,13 @@ async function finishPlacementGame(g, rec, score, at) {
   // Result first (Glicko-2 vs the bot), then pulled toward the review's play-quality estimate.
   // The pull grows with how many moves were reviewed (up to 50%), so short games count less.
   const nextRaw = glicko(Object.assign({}, base, { rd: Math.max(base.rd, 200) }), botRating(g.bot.elo), score, at, Infinity);
-  if (perf != null) { const w = Math.min(0.6, myMoves / 50); nextRaw.r = nextRaw.r + w * (perf - nextRaw.r); }
+  if (perf != null) {
+    // How you played matters more than the result: up to 80% of the way to the play-quality estimate.
+    const w = Math.min(0.8, 0.2 + myMoves / 50); nextRaw.r = nextRaw.r + w * (perf - nextRaw.r);
+    // Strict ceiling: beating the bot while playing sloppily can't lift you far above how you actually played.
+    if (score === 1) nextRaw.r = Math.min(nextRaw.r, Math.max(base.r, perf + 100));
+    if (score === 0.5) nextRaw.r = Math.min(nextRaw.r, Math.max(base.r - 50, perf + 50));
+  }
   // the result sets the direction: a loss never raises the rating, a win never lowers it
   if (score === 0) nextRaw.r = Math.min(base.r, nextRaw.r); else if (score === 1) nextRaw.r = Math.max(base.r, nextRaw.r);
   nextRaw.r = Math.max(100, nextRaw.r);   // no per-game cap during placement
