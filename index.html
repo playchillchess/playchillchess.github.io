@@ -992,6 +992,8 @@ async function finishPlacementGame(g, rec, score, at) {
   // The pull grows with how many moves were reviewed (up to 50%), so short games count less.
   const nextRaw = glicko(Object.assign({}, base, { rd: Math.max(base.rd, 200) }), botRating(g.bot.elo), score, at, Infinity);
   if (perf != null) { const w = Math.min(0.6, myMoves / 50); nextRaw.r = nextRaw.r + w * (perf - nextRaw.r); }
+  // the result sets the direction: a loss never raises the rating, a win never lowers it
+  if (score === 0) nextRaw.r = Math.min(base.r, nextRaw.r); else if (score === 1) nextRaw.r = Math.max(base.r, nextRaw.r);
   nextRaw.r = Math.max(100, nextRaw.r);   // no per-game cap during placement
   const rating = Object.assign({}, base, nextRaw, { n: (base.n || 0) + 1, w: (base.w || 0) + (outcomeKey === "w" ? 1 : 0), d: (base.d || 0) + (outcomeKey === "d" ? 1 : 0), l: (base.l || 0) + (outcomeKey === "l" ? 1 : 0), last: at });
   const history = (current.history || []).slice(0, PLACEMENT_MATCHES - 1);
