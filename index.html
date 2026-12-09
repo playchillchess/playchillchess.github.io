@@ -941,7 +941,7 @@ function liveAnalyze() {
   let k = -1; for (let i = 0; i <= g.moves.length; i++) if (LA.evals[i] == null) { k = i; break; }   // every ply gets checked, in order
   if (k < 0) return;
   LA.busy = true; const mv = g.moves.slice(0, k);
-  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 600 }).then(r => {
+  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 500 }).then(r => {
     LA.busy = false; if (G !== g) return;
     LA.evals[k] = r.status ? (r.status === "checkmate" ? (k % 2 ? 10000 : -10000) : 0) : r.cp; LA.full[k] = r;
     for (let i = 0; i < g.moves.length; i++) if (!LA.cls[i] && LA.evals[i] != null && LA.evals[i + 1] != null) {
