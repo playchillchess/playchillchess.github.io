@@ -974,14 +974,15 @@ async function checkActive() {
 }
 
 // ================= review =================
-const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], excellent: ["!", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], blunder: ["??", "#d9463e", "Blunder"] };
+const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], excellent: ["!", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], miss: ["M", "#a78bfa", "Missed a winning opportunity"], blunder: ["??", "#d9463e", "Blunder"] };
 function clsBadge(c) { const x = CLS[c]; return x ? `<span class="cls" style="background:${x[1]}" title="${x[2]}">${x[0]}</span>` : ""; }
-// Lichess WinPercent: centipawns are capped at +/-1000 before the sigmoid; mate scores use the same ceiling.
+// Lichess WinPercent from Synapse's white-perspective centipawn evaluations.
 const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, Math.min(1000, cp)))) - 1);
-// Lichess-style move score plus its volatility-weighted / harmonic game aggregation.
+
+// Lichess move-accuracy curve, including its published +1 uncertainty allowance.
 function moveAccuracyFromLoss(loss) {
   const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * loss) - 3.166924740191411;
-  return Math.max(0, Math.min(100, raw + 1)); // small allowance for imperfect engine searches
+  return Math.max(0, Math.min(100, raw + 1));
 }
 function aggregateGameAccuracy(entries) {
   if (!entries.length) return 0;
@@ -992,8 +993,25 @@ function aggregateGameAccuracy(entries) {
     : entries.length / entries.reduce((sum, entry) => sum + 1 / entry.value, 0);
   return (weighted + harmonic) / 2;
 }
+const ACCURACY_BLEND = { lichess: 0.7, expectedPoints: 0.3 };
+
+// Chess.com's published Expected Points categories use the loss of expected score:
+// Best 0, Excellent <.02, Good <.05, Inaccuracy <.10, Mistake <.20, otherwise Blunder.
+// Synapse's Win% is used as a transparent 0..1 expected-score proxy; this does not reproduce
+// Chess.com's private CAPS2 calibration.
+function expectedPointsLoss(winPercentLoss) {
+  return Math.max(0, Math.min(1, winPercentLoss / 100));
+}
+function classifyExpectedPointsLoss(loss) {
+  if (loss < 0.0005) return "best";
+  if (loss < 0.02) return "excellent";
+  if (loss < 0.05) return "good";
+  if (loss < 0.10) return "inaccuracy";
+  if (loss < 0.20) return "mistake";
+  return "blunder";
+}
 function classify(rec, data) {
-  const cls = [], acc = { w: [], b: [] };
+  const cls = [], lichessMoves = { w: [], b: [] }, expectedScores = { w: [], b: [] };
   const winPercents = data.evals.map(winPct);
   const windowSize = Math.max(2, Math.min(8, Math.floor(rec.moves.length / 10)));
   const prefixWindows = Math.max(0, Math.min(windowSize, winPercents.length) - 2);
@@ -1011,19 +1029,35 @@ function classify(rec, data) {
     const sg = mover === "w" ? 1 : -1;
     const before = winPct(sg * data.evals[i]), after = winPct(sg * data.evals[i + 1]);
     const loss = Math.max(0, before - after);
-    const value = moveAccuracyFromLoss(loss);
-    acc[mover].push({ value, weight: weights[i] || 0.5 });
+    const epLoss = expectedPointsLoss(loss);
+    const isBest = data.bests[i] === rec.moves[i];
+
+    // Lichess component: published per-move curve plus volatility weights.
+    lichessMoves[mover].push({ value: moveAccuracyFromLoss(loss), weight: weights[i] || 0.5 });
+    // Chess.com-inspired Expected Points component: average expected score retained.
+    expectedScores[mover].push((1 - epLoss) * 100);
+
     let c;
-    if (data.bests[i] === rec.moves[i]) c = (data.sacs[i] >= 200 && before < 85 && after > 40) ? "brilliant" : i < 10 ? "book" : "best";
-    else if (i < 8 && loss < 3) c = "book";
-    else c = loss < 2 ? "excellent" : loss < 5 ? "good" : loss < 10 ? "inaccuracy" : loss < 20 ? "mistake" : "blunder";
+    if (isBest && data.sacs[i] >= 200 && before < 85 && after > 40) c = "brilliant";
+    else if (!isBest && epLoss >= 0.10 && before / 100 >= 0.65 && after / 100 <= 0.55) c = "miss";
+    else if (isBest || epLoss < 0.0005) c = i < 10 ? "book" : "best";
+    else c = classifyExpectedPointsLoss(epLoss);
     cls.push(c);
   }
-  return { cls, acc: { w: aggregateGameAccuracy(acc.w), b: aggregateGameAccuracy(acc.b) } };
+
+  const average = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+  const accParts = { w: {}, b: {} }, acc = { w: 0, b: 0 };
+  for (const color of ["w", "b"]) {
+    const lichess = aggregateGameAccuracy(lichessMoves[color]);
+    const expectedPoints = average(expectedScores[color]);
+    accParts[color] = { lichess, expectedPoints };
+    acc[color] = lichess * ACCURACY_BLEND.lichess + expectedPoints * ACCURACY_BLEND.expectedPoints;
+  }
+  return { cls, acc, accParts };
 }
 function openReview(id, rec) {
   rec = rec || S.games.find(x => x.id === id); if (!rec) { toast("That game hasn't synced yet. Try again in a moment."); return; }
-  const cached = rec.review && rec.review.v === 2
+  const cached = rec.review && rec.review.v === 3
     && Array.isArray(rec.review.evals) && rec.review.evals.length === rec.moves.length + 1
     && Array.isArray(rec.review.cls) && rec.review.cls.length === rec.moves.length
     && rec.accuracy != null && Number.isFinite(Number(rec.accuracy)) ? rec.review : null;
@@ -1042,7 +1076,7 @@ async function runReview() {
     const previousAccuracy = hadStoredAccuracy
       ? (Number.isFinite(oldReviewAccuracy) ? oldReviewAccuracy : Number(rv.rec.accuracy))
       : null;
-    rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, v: 2 };
+    rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, accParts: c.accParts, v: 3 };
     rv.running = false;
     rv.rec.review = rv.data;
     rv.rec.accuracy = newAccuracy;
@@ -1059,7 +1093,7 @@ async function runReview() {
   if (RV === rv) { renderReviewPanel(); renderBoard(); }
 }
 function reviewGo(p) { if (!RV) return; const n = RV.rec.moves.length; p = Math.max(0, Math.min(n, p)); if (p === RV.ply) return; const fwd = p === RV.ply + 1; RV.ply = p; BS.arrows = []; if (fwd) { R.loadGame(RV.rec.start || START, RV.rec.moves.slice(0, p - 1)); const m = R.parseUci(RV.rec.moves[p - 1]); if (m) BS.anim = { from: R.mFrom(m), to: R.mTo(m) }; } reviewArrow(); renderBoard(); renderReviewMoves(); renderReviewInfo(); }
-function reviewArrow() { BS.arrows = []; if (!RV || !RV.data || RV.ply < 1) return; const i = RV.ply - 1, b = RV.data.bests[i], c = RV.data.cls[i]; if (b && b !== RV.rec.moves[i] && ["inaccuracy", "mistake", "blunder"].includes(c)) { const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = [{ from: sq(b.slice(0, 2)), to: sq(b.slice(2, 4)), col: "rgba(95,184,95,.8)" }]; } }
+function reviewArrow() { BS.arrows = []; if (!RV || !RV.data || RV.ply < 1) return; const i = RV.ply - 1, b = RV.data.bests[i], c = RV.data.cls[i]; if (b && b !== RV.rec.moves[i] && ["inaccuracy", "mistake", "miss", "blunder"].includes(c)) { const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = [{ from: sq(b.slice(0, 2)), to: sq(b.slice(2, 4)), col: "rgba(95,184,95,.8)" }]; } }
 function pgnOf(rec) {
   const d = new Date(rec.ended), ds = d.getFullYear() + "." + String(d.getMonth() + 1).padStart(2, "0") + "." + String(d.getDate()).padStart(2, "0");
   const me = meName(), tag = rec.bot.id === "human" ? "" : " (bot)", w = rec.me === "w" ? me : rec.bot.name + tag, b = rec.me === "b" ? me : rec.bot.name + tag;
@@ -1088,7 +1122,8 @@ function renderReviewInfo() {
   const el = $("#rvinfo"); if (!el || !RV) return; const d = RV.data; if (!d) { el.innerHTML = ""; return; }
   const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
-  el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)}</span></div></div>
+  el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your hybrid accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)} hybrid accuracy</span></div></div>
+    ${d.accParts ? `<div style="font-size:12px;color:var(--muted);line-height:1.5">70% Lichess (${d.accParts[r.me].lichess.toFixed(1)} + ${d.accParts[op].lichess.toFixed(1)}) · 30% Expected Points retention (${d.accParts[r.me].expectedPoints.toFixed(1)} + ${d.accParts[op].expectedPoints.toFixed(1)})</div>` : ""}
     <div class="status" style="margin-top:10px">${curTxt}</div>
     <div class="graph" id="rvgraph" title="Click to jump"><svg id="rvsvg" preserveAspectRatio="none"></svg></div>
     <table class="ctab" style="margin-top:8px"><tr><td style="color:var(--muted)"></td><td class="num">You</td><td class="num">Bot</td></tr>${Object.keys(CLS).map(k => `<tr><td>${clsBadge(k)} ${CLS[k][2]}</td><td class="num">${cnt[r.me][k] || 0}</td><td class="num">${cnt[op][k] || 0}</td></tr>`).join("")}</table>`;
