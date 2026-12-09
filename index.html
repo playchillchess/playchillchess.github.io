@@ -539,7 +539,7 @@ function renderBars() {
   tickClocks();
 }
 function renderEvalBar() {
-  const live = S.route === "play" && G && G.assist && G.assistOn && G.showEv && LA.eval && LA.gid === G.id && LA.n === G.moves.length ? LA.eval : null;
+  const live = S.route === "play" && G && G.assist && G.assistOn && G.showEv && LA.gid === G.id && LA.eval ? LA.eval : null;
   const show = (S.route === "review" && RV && RV.data) || (S.route === "analysis" && AN.eval) || !!live;
   $("#ebar").hidden = !show; if (!show) return;
   let cp = 0, mate = 0;
@@ -935,20 +935,24 @@ function clearPremoves() { if (G && G.premoves && G.premoves.length) { G.premove
 const LA = { gid: null, n: -1, seq: 0, eval: null, at: [], evals: [], cls: [] };
 function liveAnalyze() {
   const g = G; if (!g || !g.assist || !g.assistOn || !Eng.ready) return;
-  if (LA.gid !== g.id) { LA.gid = g.id; LA.evals = []; LA.cls = []; LA.n = -1; }
-  if (LA.n === g.moves.length) return;
-  LA.n = g.moves.length; LA.eval = null; const seq = ++LA.seq, mv = g.moves.slice(); renderLive();
-  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 900 }).then(r => {
-    if (seq !== LA.seq || G !== g) return;
-    LA.eval = r; LA.at = mv; const n = mv.length; LA.evals[n] = r.cp;
-    if (n > 0 && LA.evals[n - 1] != null) { // how much winning chance the last move gave away
-      const pov = n % 2 ? 1 : -1, drop = (winPct(pov * LA.evals[n - 1]) - winPct(pov * r.cp));
-      LA.cls[n - 1] = drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : drop <= 2 ? "best" : drop <= 5 ? "excellent" : "good"; LA.lastDrop = drop;
+  if (LA.gid !== g.id) { LA.gid = g.id; LA.evals = []; LA.cls = []; LA.n = -1; LA.busy = false; LA.full = []; }
+  if (LA.busy) return;
+  let k = -1; for (let i = 0; i <= g.moves.length; i++) if (LA.evals[i] == null) { k = i; break; }   // every ply gets checked, in order
+  if (k < 0) return;
+  LA.busy = true; const mv = g.moves.slice(0, k);
+  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 600 }).then(r => {
+    LA.busy = false; if (G !== g) return;
+    LA.evals[k] = r.status ? (r.status === "checkmate" ? (k % 2 ? 10000 : -10000) : 0) : r.cp; LA.full[k] = r;
+    for (let i = 0; i < g.moves.length; i++) if (!LA.cls[i] && LA.evals[i] != null && LA.evals[i + 1] != null) {
+      const pov = i % 2 ? -1 : 1, drop = winPct(pov * LA.evals[i]) - winPct(pov * LA.evals[i + 1]);
+      const mate = LA.full[i + 1] && LA.full[i + 1].status === "checkmate";
+      LA.cls[i] = mate ? "best" : drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : i < 8 && drop <= 5 ? "book" : drop <= 2 ? "best" : drop <= 5 ? "excellent" : "good";
+      LA.drops = LA.drops || []; LA.drops[i] = drop;
     }
-    const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49);
-    BS.arrows = false ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : [];
+    const n = g.moves.length; LA.eval = LA.full[n] || LA.eval; LA.at = g.moves.slice(); LA.n = n; LA.lastDrop = (LA.drops || [])[n - 1] || 0;
     renderEvalBar(); renderBoard(); renderLive(); renderGameMoves();
-  }).catch(() => {});
+    liveAnalyze();
+  }).catch(() => { LA.busy = false; });
 }
 function renderLive() {
   const el = $("#liveAn"); if (!el) return; const g = G;
