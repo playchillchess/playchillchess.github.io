@@ -976,37 +976,85 @@ async function checkActive() {
 // ================= review =================
 const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], excellent: ["!", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], blunder: ["??", "#d9463e", "Blunder"] };
 function clsBadge(c) { const x = CLS[c]; return x ? `<span class="cls" style="background:${x[1]}" title="${x[2]}">${x[0]}</span>` : ""; }
-const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, cp)))) - 1);
+// Win% follows the Lichess sigmoid. Keep mate scores near 0/100 instead of clipping them at +/-20 pawns.
+const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+// Lichess-style move score plus its volatility-weighted / harmonic game aggregation.
+function moveAccuracyFromLoss(loss) {
+  const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * loss) - 3.166924740191411;
+  return Math.max(0, Math.min(100, raw + 1)); // small allowance for imperfect engine searches
+}
+function aggregateGameAccuracy(entries) {
+  if (!entries.length) return 0;
+  const weightTotal = entries.reduce((sum, entry) => sum + entry.weight, 0);
+  const weighted = entries.reduce((sum, entry) => sum + entry.value * entry.weight, 0) / weightTotal;
+  const harmonic = entries.some(entry => entry.value <= 0)
+    ? 0
+    : entries.length / entries.reduce((sum, entry) => sum + 1 / entry.value, 0);
+  return (weighted + harmonic) / 2;
+}
 function classify(rec, data) {
   const cls = [], acc = { w: [], b: [] };
+  const winPercents = data.evals.map(winPct);
+  const windowSize = Math.max(2, Math.min(8, Math.floor(rec.moves.length / 10)));
+  const prefixWindows = Math.max(0, Math.min(windowSize, winPercents.length) - 2);
+  const windows = [];
+  for (let i = 0; i < prefixWindows; i++) windows.push(winPercents.slice(0, windowSize));
+  for (let i = 0; i + windowSize <= winPercents.length; i++) windows.push(winPercents.slice(i, i + windowSize));
+  const weights = windows.map(window => {
+    const mean = window.reduce((sum, value) => sum + value, 0) / window.length;
+    const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / window.length;
+    return Math.max(0.5, Math.min(12, Math.sqrt(variance)));
+  });
+  const firstMover = (rec.start || START).trim().split(/\\s+/)[1] === "b" ? "b" : "w";
   for (let i = 0; i < rec.moves.length; i++) {
-    const mover = i % 2 === 0 ? "w" : "b", sg = mover === "w" ? 1 : -1;
-    const before = winPct(sg * data.evals[i]), after = winPct(sg * data.evals[i + 1]), loss = Math.max(0, before - after);
-    const a = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669)); acc[mover].push(a);
+    const mover = i % 2 === 0 ? firstMover : firstMover === "w" ? "b" : "w";
+    const sg = mover === "w" ? 1 : -1;
+    const before = winPct(sg * data.evals[i]), after = winPct(sg * data.evals[i + 1]);
+    const loss = Math.max(0, before - after);
+    const value = moveAccuracyFromLoss(loss);
+    acc[mover].push({ value, weight: weights[i] || 0.5 });
     let c;
     if (data.bests[i] === rec.moves[i]) c = (data.sacs[i] >= 200 && before < 85 && after > 40) ? "brilliant" : i < 10 ? "book" : "best";
     else if (i < 8 && loss < 3) c = "book";
     else c = loss < 2 ? "excellent" : loss < 5 ? "good" : loss < 10 ? "inaccuracy" : loss < 20 ? "mistake" : "blunder";
     cls.push(c);
   }
-  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
-  return { cls, acc: { w: avg(acc.w), b: avg(acc.b) } };
+  return { cls, acc: { w: aggregateGameAccuracy(acc.w), b: aggregateGameAccuracy(acc.b) } };
 }
 function openReview(id, rec) {
   rec = rec || S.games.find(x => x.id === id); if (!rec) { toast("That game hasn't synced yet. Try again in a moment."); return; }
-  RV = { rec, ply: rec.moves.length, data: rec.review || null, running: false };
+  const cached = rec.review && rec.review.v === 2
+    && Array.isArray(rec.review.evals) && rec.review.evals.length === rec.moves.length + 1
+    && Array.isArray(rec.review.cls) && rec.review.cls.length === rec.moves.length
+    && rec.accuracy != null && Number.isFinite(Number(rec.accuracy)) ? rec.review : null;
+  RV = { rec, ply: rec.moves.length, data: cached, running: false };
   $("#bover").hidden = true; BS.sel = -1; BS.userFlip = false; go("review");
   if (!RV.data) runReview();
 }
 async function runReview() {
   const rv = RV; if (!rv || rv.running) return; rv.running = true; renderReviewPanel();
   try {
-    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, time: 300 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.done / p.of * 100) + "%"; });
-    const c = classify(rv.rec, d); rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, v: 1 };
+    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, time: 400 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.done / p.of * 100) + "%"; });
+    const c = classify(rv.rec, d);
+    const newAccuracy = Math.round(c.acc[rv.rec.me] * 10) / 10;
+    const hadStoredAccuracy = rv.rec.accuracy != null && Number.isFinite(Number(rv.rec.accuracy));
+    const oldReviewAccuracy = rv.rec.review && rv.rec.review.acc ? Number(rv.rec.review.acc[rv.rec.me]) : NaN;
+    const previousAccuracy = hadStoredAccuracy
+      ? (Number.isFinite(oldReviewAccuracy) ? oldReviewAccuracy : Number(rv.rec.accuracy))
+      : null;
+    rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, v: 2 };
     rv.running = false;
-    const first = !rv.rec.review; rv.rec.review = rv.data;
-    Store.patchGame(rv.rec.id, { review: rv.data, accuracy: Math.round(c.acc[rv.rec.me] * 10) / 10 }).catch(() => {});
-    if (first && S.player) { const t = S.player.totals; Store.patchPlayer({ totals: { accSum: (t.accSum || 0) + c.acc[rv.rec.me], accN: (t.accN || 0) + 1 } }).catch(() => {}); }
+    rv.rec.review = rv.data;
+    rv.rec.accuracy = newAccuracy;
+    Store.patchGame(rv.rec.id, { review: rv.data, accuracy: newAccuracy }).catch(() => {});
+    if (S.player) {
+      const t = S.player.totals || {};
+      const accSum = Math.max(0, (Number(t.accSum) || 0) + (previousAccuracy == null ? c.acc[rv.rec.me] : c.acc[rv.rec.me] - previousAccuracy));
+      const accN = Math.max(0, (Number(t.accN) || 0) + (previousAccuracy == null ? 1 : 0));
+      S.player.totals = Object.assign({}, t, { accSum, accN });
+      Store.patchPlayer({ totals: { accSum, accN } }).catch(() => {});
+      if (S.route === "profile") renderProfile();
+    }
   } catch (e) { rv.running = false; toast("Review failed: " + e.message); }
   if (RV === rv) { renderReviewPanel(); renderBoard(); }
 }
