@@ -1193,7 +1193,7 @@ function openReview(id, rec) {
 async function runReview() {
   const rv = RV; if (!rv || rv.running) return; rv.running = true; renderReviewPanel();
   try {
-    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 750, timeMax: 1250 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.done / p.of * 100) + "%"; });
+    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 1500, timeMax: 2000 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.done / p.of * 100) + "%"; });
     const c = classify(rv.rec, d);
     const newAccuracy = Math.round(c.acc[rv.rec.me] * 10) / 10;
     const hadStoredAccuracy = rv.rec.accuracy != null && Number.isFinite(Number(rv.rec.accuracy));

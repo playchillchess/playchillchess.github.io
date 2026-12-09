@@ -47,7 +47,7 @@ self.onmessage = (ev) => {
         const st = core.status();
         if (st) { evals.push(st === "checkmate" ? (core.side() ? 10000 : -10000) : 0); bests.push(null); mates.push(0); }
         else {
-          // full reviews: 0.75-1.25 s per position, more for busier positions (more legal moves, checks)
+          // full reviews: 1.5-2 s per position, more for busier positions (more legal moves, checks)
           const tt = d.timeMax ? Math.max(d.timeMin, Math.min(d.timeMax, d.timeMin + (core.legalMoves().length - 15) * 20 + (core.inCheck() ? 150 : 0))) : (d.time || 250);
           const r = core.think({ depth: 0, time: tt, clock: null }, null);
           evals.push(whitePov(r.score)); bests.push(r.best); mates.push(mateIn(r.score) * (core.side() ? -1 : 1));
