@@ -764,7 +764,7 @@ function startOnline(id, m, initiator) {
   const bot = { id: "human", name: String(m.names[opp] || "Player").slice(0, 20), elo: Math.round(+oppR.r || 1200), col: "#9fd3f5", tag: "Online", style: "synapse" };
   if (m.challenger) bot.tag = "Friend game";
   newGame({ bot, tc: m.tc, me: myColor, rated: m.challenger ? !(m.casual || m.ev) : true, online: true });
-  Object.assign(G, { assist: !!m.challenger, assistOn: true, showEv: !!m.challenger, showAn: !!m.challenger, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
+  Object.assign(G, { assist: !!m.challenger, assistOn: true, showEv: !!m.challenger, showAn: !!m.challenger, showElo: !!m.elo, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
   if (ON.mUnsub) ON.mUnsub();
   ON.mUnsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => { if (s.exists()) syncOnline(s.data()); }, e => console.error(e));
   clearInterval(ON.hbTimer); ON.hbTimer = setInterval(() => { if (!G || !G.online || G.over || G.gid !== id) { clearInterval(ON.hbTimer); return; } FB.updateDoc(FB.doc(FB.db, "matches", id), { ["hb." + me]: Date.now() }).catch(() => {}); checkGone(); }, 10000);
@@ -885,6 +885,7 @@ function challengeFriend(uid) {
   modal(`<h2>Challenge ${nm}</h2>
     <div class="lab">Time control</div><select id="chTc" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:15px">${tcs.map(([b, i]) => `<option value="${b},${i}" ${JSON.stringify([b, i]) === cur ? "selected" : ""}>${esc(tcLabel({ b, i }))}</option>`).join("")}${tcs.some(x => JSON.stringify(x) === cur) ? "" : `<option value="${tc.b},${tc.i}" selected>${esc(tcLabel(tc))}</option>`}</select>
     <p style="font-size:13px;color:var(--muted);margin-top:6px">Synapse watches every friend game: the eval bar is on and it marks each move on the board (best, excellent, inaccuracy, mistake, blunder) for both players.</p>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="chElo"> Live estimated Elo for both players during the game</label>
     <div class="lab" style="margin-top:12px">Game type</div><div class="seg"><button data-rt="0" class="on">Casual</button><button data-rt="1">Rated</button></div>
     <p id="chNote" style="font-size:13px;color:var(--muted)"></p>
     <div class="btns"><button class="btn" id="chX">Cancel</button><button class="btn big" id="chGo" style="font-size:15px;padding:10px">Send challenge</button></div>`, b => {
@@ -892,7 +893,7 @@ function challengeFriend(uid) {
     const sync = () => { const help = ev.checked || an.checked; if (help) rated = false; rb.forEach(x => { x.classList.toggle("on", (x.dataset.rt === "1") === rated); x.disabled = x.dataset.rt === "1" && help; }); note.textContent = help ? "Rated is off while the eval bar is on, so nobody gains rating with engine help." : rated ? "Counts for both players' ratings." : "Doesn't affect ratings."; };
     ev.onchange = an.onchange = sync; rb.forEach(x => x.onclick = () => { if (x.disabled) return; rated = x.dataset.rt === "1"; sync(); }); sync();
     b.querySelector("#chX").onclick = closeModal;
-    b.querySelector("#chGo").onclick = () => { const [tb, ti] = b.querySelector("#chTc").value.split(",").map(Number); closeModal(); sendChallenge(uid, { ev: ev.checked, an: true, rated: rated && !ev.checked, tc: { b: tb, i: ti } }); };
+    b.querySelector("#chGo").onclick = () => { const [tb, ti] = b.querySelector("#chTc").value.split(",").map(Number); closeModal(); sendChallenge(uid, { ev: ev.checked, an: true, elo: b.querySelector("#chElo").checked, rated: rated && !ev.checked, tc: { b: tb, i: ti } }); };
   });
 }
 function sendChallenge(uid, o) {
@@ -901,14 +902,14 @@ function sendChallenge(uid, o) {
   const tc = o.tc || (S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc), cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
   const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
-  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist, ev: !!o.ev, an: !!o.an, casual: !o.rated, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
+  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist, ev: !!o.ev, an: !!o.an, elo: !!o.elo, casual: !o.rated, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
   FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + (o.rated ? " rated" : " casual") + (assist ? " with " + [o.ev && "eval bar", o.an && "live analysis"].filter(Boolean).join(" + ") : "") + ". Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
 }
 function handleChallenge(m) {
   if (!m || !m.challenger) return; const me = Store.uid;
   if (m.status === "challenge" && m.challenged === me && !ON.seen[m.id] && Date.now() - m.created < 60000 && !(G && !G.over)) {
     ON.seen[m.id] = 1;
-    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to ${(m.casual || m.ev ? "a casual " : "a rated ") + tcLabel(m.tc) + " game"}${m.assist ? " with " + [m.ev !== false && "the eval bar", m.an !== false && "live analysis"].filter(Boolean).join(" and ") + " on" : ""}.`, "Accept", "Decline").then(ok => {
+    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to ${(m.casual || m.ev ? "a casual " : "a rated ") + tcLabel(m.tc) + " game"}${m.elo ? " with live estimated Elo on" : ""}.`, "Accept", "Decline").then(ok => {
       if (!ok || (G && !G.over)) { FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "declined" }).catch(() => {}); return; }
       FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "active", accepted: true }).then(() => { if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, Object.assign({}, m, { status: "active" }), false); }).catch(frErr);
     });
@@ -965,7 +966,10 @@ function renderLive() {
   R.loadGame(g.start, LA.at); const line = []; for (const u of (e.pv || []).slice(0, 8)) { const m = R.parseUci(u); if (!m) break; line.push(R.moveSan(m)); R.makeMove(m); }
   const n = LA.at.length, c = LA.cls[n - 1], last = n ? g.sans[n - 1] : null;
   const lastTxt = last && c ? `<div style="margin-top:4px">${clsBadge(c)} Last move ${esc(last)}: ${CLS[c] ? CLS[c][2] : c}${LA.lastDrop >= 10 ? ` (−${Math.round(LA.lastDrop)}% win chance)` : ""}</div>` : "";
-  el.hidden = !lastTxt; el.innerHTML = lastTxt;
+  let eloTxt = "";
+  if (g.showElo) { const first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w", ew = estElo(LA.evals, "w", first), eb = estElo(LA.evals, "b", first), nm = c => c === g.me ? "You" : esc(g.bot.name);
+    eloTxt = `<div class="acc" style="margin:0 0 6px"><div><b>${ew ?? "…"}</b><span>${nm("w")} (White) est. Elo</span></div><div><b>${eb ?? "…"}</b><span>${nm("b")} (Black) est. Elo</span></div></div>`; }
+  el.hidden = !(lastTxt || eloTxt); el.innerHTML = eloTxt + lastTxt;
 }
 
 // ================= spectating =================
@@ -1650,12 +1654,30 @@ function renderReviewPanel() {
   renderReviewMoves(); renderReviewInfo();
 }
 function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return; el.innerHTML = moveListHtml(RV.rec.sans, RV.ply, RV.data && RV.data.cls); el.querySelectorAll("[data-ply]").forEach(s => s.onclick = () => reviewGo(+s.dataset.ply)); const c = el.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" }); }
+// Estimated playing strength for one side of a game, from Synapse's evaluations (white POV cp per ply).
+// Same scale as placement: rating ~ 3100*e^(-0.01*ACPL) blended with accuracy, minus extra blunders/mistakes.
+function estElo(evals, side, first, acc) {
+  const clip = v => Math.max(-1000, Math.min(1000, +v || 0)); let lossSum = 0, n = 0, bl = 0, mi = 0;
+  for (let i = 0; i + 1 < evals.length; i++) {
+    if (evals[i] == null || evals[i + 1] == null) continue;
+    const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
+    const sg = mover === "w" ? 1 : -1, loss = Math.max(0, sg * (clip(evals[i]) - clip(evals[i + 1])));
+    lossSum += loss; n++; if (loss >= 300) bl++; else if (loss >= 100) mi++;
+  }
+  if (n < 4) return null;
+  const acpl = lossSum / n, fromAcpl = 3100 * Math.exp(-0.01 * acpl), exp = Math.max(0.5, n * 0.06);
+  let e = acc != null && Number.isFinite(+acc) ? 0.5 * fromAcpl + 0.5 * 3100 * Math.exp(-0.01 * Math.max(0, (100 - acc) * 2.2)) : fromAcpl;
+  e -= 60 * Math.max(0, bl - exp / 2) + 20 * Math.max(0, mi - exp);
+  return Math.round(Math.max(100, Math.min(3200, e)) / 25) * 25;
+}
 function renderReviewInfo() {
   const el = $("#rvinfo"); if (!el || !RV) return; const d = RV.data; if (!d) { el.innerHTML = ""; return; }
   const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "miss", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
+  const eMe = estElo(d.evals, r.me, firstMover, d.acc[r.me]), eOp = estElo(d.evals, op, firstMover, d.acc[op]);
   el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)} accuracy</span></div></div>
-    <div style="font-size:12px;color:var(--muted);line-height:1.5">Accuracy uses Lichess's formula: each move scored by how much winning chance it lost, combined with a harmonic mean so blunders weigh heavily.</div>
+    <div class="acc"><div><b>${eMe ?? "–"}</b><span>Your estimated Elo</span></div><div><b>${eOp ?? "–"}</b><span>${esc(r.bot.name)} estimated Elo</span></div></div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.5">Estimated Elo is how strongly each side played this game, judged by full-strength Synapse (average centipawn loss, accuracy and blunders). Accuracy uses Lichess's formula: each move scored by how much winning chance it lost, combined with a harmonic mean so blunders weigh heavily.</div>
     <div class="status" style="margin-top:10px">${curTxt}</div>
     <div class="graph" id="rvgraph" title="Click to jump"><svg id="rvsvg" preserveAspectRatio="none"></svg></div>
     <table class="ctab" style="margin-top:8px"><tr><td style="color:var(--muted)"></td><td class="num">You</td><td class="num">Bot</td></tr>${Object.keys(CLS).map(k => `<tr><td>${clsBadge(k)} ${CLS[k][2]}</td><td class="num">${cnt[r.me][k] || 0}</td><td class="num">${cnt[op][k] || 0}</td></tr>`).join("")}</table>`;
