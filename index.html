@@ -763,7 +763,7 @@ function startOnline(id, m, initiator) {
   const bot = { id: "human", name: String(m.names[opp] || "Player").slice(0, 20), elo: Math.round(+oppR.r || 1200), col: "#9fd3f5", tag: "Online", style: "synapse" };
   if (m.challenger) bot.tag = "Friend game";
   newGame({ bot, tc: m.tc, me: myColor, rated: m.challenger ? !(m.casual || m.ev) : true, online: true });
-  Object.assign(G, { assist: !!m.challenger, assistOn: true, showEv: !!m.challenger && !!m.ev, showAn: !!m.challenger, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
+  Object.assign(G, { assist: !!m.challenger, assistOn: true, showEv: !!m.challenger, showAn: !!m.challenger, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
   if (ON.mUnsub) ON.mUnsub();
   ON.mUnsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => { if (s.exists()) syncOnline(s.data()); }, e => console.error(e));
   clearInterval(ON.hbTimer); ON.hbTimer = setInterval(() => { if (!G || !G.online || G.over || G.gid !== id) { clearInterval(ON.hbTimer); return; } FB.updateDoc(FB.doc(FB.db, "matches", id), { ["hb." + me]: Date.now() }).catch(() => {}); checkGone(); }, 10000);
@@ -883,12 +883,11 @@ function challengeFriend(uid) {
   const cur = JSON.stringify([tc.b, tc.i]);
   modal(`<h2>Challenge ${nm}</h2>
     <div class="lab">Time control</div><select id="chTc" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:15px">${tcs.map(([b, i]) => `<option value="${b},${i}" ${JSON.stringify([b, i]) === cur ? "selected" : ""}>${esc(tcLabel({ b, i }))}</option>`).join("")}${tcs.some(x => JSON.stringify(x) === cur) ? "" : `<option value="${tc.b},${tc.i}" selected>${esc(tcLabel(tc))}</option>`}</select>
-    <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="chEv" checked> Evaluation bar</label>
-    <p style="font-size:13px;color:var(--muted);margin-top:6px">Synapse watches every friend game and marks each move on the board (best, excellent, inaccuracy, mistake, blunder) for both players.</p>
+    <p style="font-size:13px;color:var(--muted);margin-top:6px">Synapse watches every friend game: the eval bar is on and it marks each move on the board (best, excellent, inaccuracy, mistake, blunder) for both players.</p>
     <div class="lab" style="margin-top:12px">Game type</div><div class="seg"><button data-rt="0" class="on">Casual</button><button data-rt="1">Rated</button></div>
     <p id="chNote" style="font-size:13px;color:var(--muted)"></p>
     <div class="btns"><button class="btn" id="chX">Cancel</button><button class="btn big" id="chGo" style="font-size:15px;padding:10px">Send challenge</button></div>`, b => {
-    let rated = false; const ev = b.querySelector("#chEv"), an = { checked: false }, rb = [...b.querySelectorAll("[data-rt]")], note = b.querySelector("#chNote");
+    let rated = false; const ev = { checked: false }, an = { checked: false }, rb = [...b.querySelectorAll("[data-rt]")], note = b.querySelector("#chNote");
     const sync = () => { const help = ev.checked || an.checked; if (help) rated = false; rb.forEach(x => { x.classList.toggle("on", (x.dataset.rt === "1") === rated); x.disabled = x.dataset.rt === "1" && help; }); note.textContent = help ? "Rated is off while the eval bar is on, so nobody gains rating with engine help." : rated ? "Counts for both players' ratings." : "Doesn't affect ratings."; };
     ev.onchange = an.onchange = sync; rb.forEach(x => x.onclick = () => { if (x.disabled) return; rated = x.dataset.rt === "1"; sync(); }); sync();
     b.querySelector("#chX").onclick = closeModal;
