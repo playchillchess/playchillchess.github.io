@@ -94,10 +94,10 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 .gocard h2{font-size:28px}
 .gocard p{margin:6px 0 0;color:var(--muted)}
 .delta{font:700 30px/1.1 "JetBrains Mono",monospace;margin:12px 0 2px}
-.promo{position:absolute;z-index:9;display:flex;flex-direction:column;background:var(--panel);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.4);overflow:hidden}
-.promo button{border:0;background:none;cursor:pointer;padding:0;aspect-ratio:1}
-.promo button:hover{background:var(--panel2)}
-.promo button svg{width:100%;height:100%}
+.promo{position:absolute;z-index:9;height:50%;display:grid;grid-template-rows:repeat(4,1fr);background:var(--sqL);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.45);overflow:hidden;border:2px solid var(--acc)}
+.promo button{border:0;background:none;cursor:pointer;padding:4%;width:100%;height:100%;min-height:0;display:block}
+.promo button:hover,.promo button:focus-visible{background:color-mix(in srgb,var(--acc) 35%,transparent)}
+.promo button svg{display:block;width:100%;height:100%}
 </style>
 <main id="arenaView" class="arena">
   <div class="bcol">
@@ -627,12 +627,12 @@ function renderSetup() {
   side.innerHTML = `<div class="sh"><div class="tabs" style="margin-bottom:10px"><button class="${online ? "on" : ""}" data-mode="online">Play online</button><button class="${online ? "" : "on"}" data-mode="bots">Play bots</button></div><p>${online ? onlineNote() : engOk ? "Bot games are casual: they never change your rating." : "Loading the Synapse engine…"}</p></div><div class="sb">
     <div>${cats.map(c => `<div class="tcrow"><div class="lab">${ICON[c]}${CAT_NAME[c]}</div><div class="tcs">${TCS[c].map(tcBtn).join("")}</div></div>`).join("")}
       <div class="lab">Custom</div><div class="custom"><input id="cMin" type="number" min="0.25" max="180" step="0.25" value="${st.tc.d ? 5 : st.tc.b / 60}" aria-label="Minutes"> min + <input id="cInc" type="number" min="0" max="180" value="${st.tc.d ? 0 : st.tc.i}" aria-label="Increment seconds"> sec <button class="btn" id="cSet">Use</button></div></div>
-    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
+    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
     <div><div class="lab">I play as</div><div class="seg">${[["w", "White"], ["r", "Random"], ["b", "Black"]].map(([k, l]) => `<button class="${st.color === k ? "on" : ""}" data-col="${k}">${l}</button>`).join("")}</div></div>
     <button class="btn big" id="playBtn" ${engOk && S.playerLoaded ? "" : "disabled"}>Play ${tcLabel(st.tc)} · casual</button>
   </div>`}`;
   side.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { st.mode = b.dataset.mode; saveSetup(); renderSetup(); renderBars(); });
-  if (online) { side.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { st.tc = JSON.parse(b.dataset.tc); st.cat = catOf(st.tc); saveSetup(); renderSetup(); }); $("#cSet").onclick = () => { const m = Math.max(.25, Math.min(180, +$("#cMin").value || 5)), i = Math.max(0, Math.min(180, Math.round(+$("#cInc").value || 0))); st.tc = { b: Math.round(m * 60), i }; st.cat = catOf(st.tc); saveSetup(); renderSetup(); }; $("#queueBtn").onclick = joinQueue; if ($("#signInInline")) $("#signInInline").onclick = openSignIn; return; }
+  if (online) { side.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { st.tc = JSON.parse(b.dataset.tc); st.cat = catOf(st.tc); saveSetup(); renderSetup(); }); $("#cSet").onclick = () => { const m = Math.max(.25, Math.min(180, +$("#cMin").value || 5)), i = Math.max(0, Math.min(180, Math.round(+$("#cInc").value || 0))); st.tc = { b: Math.round(m * 60), i }; st.cat = catOf(st.tc); saveSetup(); renderSetup(); }; $("#queueBtn").onclick = joinQueue; bindFriends(); if ($("#signInInline")) $("#signInInline").onclick = openSignIn; return; }
   side.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { st.tc = JSON.parse(b.dataset.tc); st.cat = catOf(st.tc); saveSetup(); renderSetup(); renderBars(); });
   $("#cSet").onclick = () => { const m = Math.max(.25, Math.min(180, +$("#cMin").value || 5)), i = Math.max(0, Math.min(180, Math.round(+$("#cInc").value || 0))); st.tc = { b: Math.round(m * 60), i }; st.cat = catOf(st.tc); saveSetup(); renderSetup(); };
   side.querySelectorAll("[data-bot]").forEach(b => b.onclick = () => { st.bot = b.dataset.bot; saveSetup(); renderSetup(); renderBars(); });
@@ -651,9 +651,20 @@ function renderSetup() {
 const ON = { ready: false, tried: false, lobby: [], mine: { st: "idle" }, qTimer: 0, mUnsub: null, seen: {}, hbTimer: 0 };
 const tcKey = tc => tc.b + "+" + tc.i;
 const qWindow = since => Math.min(800, 100 + Math.floor((Date.now() - since) / 1000) * 15);
+// What this player is doing right now, shown to others in place of "idle".
+function currentActivity() {
+  if (document.hidden) return "Away";
+  if (ON.mine.st === "queue" && ON.mine.q) return "Looking for a " + tcLabel({ b: ON.mine.q.b, i: ON.mine.q.i }) + " game";
+  if (G && !G.over) {
+    if (G.online) return "Playing " + G.bot.name + " · " + tcLabel(G.tc);
+    if (G.placement) return "Placement game " + (G.placementRound || 1) + " of " + PLACEMENT_MATCHES;
+    return "Playing bot " + G.bot.name + " (" + G.bot.elo + ") · " + tcLabel(G.tc);
+  }
+  return { play: "Choosing a game", review: "Reviewing a game", analysis: "On the analysis board", leaderboard: "Checking the leaderboard", profile: "Viewing a profile", archive: "Looking through past games" }[S.route] || "Browsing";
+}
 function setPres(patch) {
   Object.assign(ON.mine, patch); if (!ON.ready) return Promise.resolve();
-  const me = S.player, d = clean(Object.assign({ uid: Store.uid, handle: me ? me.handle : "Player", at: Date.now() }, ON.mine));
+  const me = S.player, d = clean(Object.assign({ uid: Store.uid, handle: me ? me.handle : "Player", at: Date.now() }, ON.mine, { act: currentActivity().slice(0, 60) }));
   return Store.serial("lobby", () => FB.setDoc(FB.doc(FB.db, "lobby", Store.uid), d));
 }
 function others() { const t = Date.now() - 60000; return ON.lobby.filter(c => c && c.uid !== Store.uid && c.at > t); }
@@ -664,7 +675,7 @@ function onlineNote() {
 function onlinePreview() { if (Store.mode !== "cloud") return `<button class="btn" id="signInInline" style="width:100%">Sign in or create an account</button>`; if (!S.player) return "Your rating appears once your account loads."; const placement = S.player.placement; if (placement && !placement.complete) return `Rating placement · ${placement.games || 0}/${PLACEMENT_MATCHES} games complete. Play three Synapse matches before entering the rated queue.`; const c = S.setup.cat, q = others().filter(x => x.st === "queue" && x.q && x.q.tc === tcKey(S.setup.tc)).length; return `${CAT_NAME[c]} ${fmtR(S.player.ratings[c])} · ${q} waiting for ${tcLabel(S.setup.tc)}`; }
 function onlineListHtml() {
   const list = others(); if (!list.length) return `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
-  return list.slice(0, 30).map(c => { const st = c.st === "queue" ? "in queue " + (c.q ? esc(tcLabel({ b: +c.q.b, i: +c.q.i })) : "") : c.st === "game" ? "playing" : "idle"; return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b><small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
+  return list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
 // Placement opponents are set straight to the player's current estimate (no step limit), to the exact unit.
 function placementOpponentElo(placement) {
@@ -720,7 +731,8 @@ async function tryMatch() {
   try { await FB.setDoc(FB.doc(FB.db, "matches", id), m); ON.seen[id] = 1; await setPres({ st: "game", matchId: id }); startOnline(id, m, true); }
   catch (e) { console.error(e); } finally { ON.busy = false; }
 }
-function onMatchesForMe(list) {   // someone picked me
+function onMatchesForMe(list) {   // someone picked me, or a friend challenge changed
+  for (const m of list) handleChallenge(m);
   if (ON.mine.st !== "queue" || (G && !G.over)) return;
   for (const m of list) {
     if (!m || m.status !== "active" || ON.seen[m.id] || m.accepted || Date.now() - m.created > 30000 || !ON.mine.q || tcKey(m.tc) !== ON.mine.q.tc) continue;
@@ -774,7 +786,7 @@ function syncOnline(m) {
 }
 function onPeersChange() {
   if (ON.mine.st === "queue") { tryMatch(); renderQueueInfo(); }
-  if (S.route === "play" && !G) { const ol = $("#onlist"); if (ol) ol.innerHTML = onlineListHtml(); const pv = $("#prev"); if (pv && S.setup.mode !== "bots" && ON.mine.st !== "queue") pv.innerHTML = onlinePreview(); }
+  if (S.route === "play" && !G) { const ol = $("#onlist"); if (ol) { ol.innerHTML = onlineListHtml(); renderFriendsBox(); } const pv = $("#prev"); if (pv && S.setup.mode !== "bots" && ON.mine.st !== "queue") pv.innerHTML = onlinePreview(); }
 }
 function initRoom() {
   ON.tried = true;
@@ -782,9 +794,88 @@ function initRoom() {
   FB.onSnapshot(FB.query(FB.collection(FB.db, "lobby"), FB.limit(500)), s => { ON.lobby = s.docs.map(d => d.data()); onPeersChange(); }, e => { console.error(e); toast("Couldn't reach the online lobby."); });
   FB.onSnapshot(FB.query(FB.collection(FB.db, "matches"), FB.where("players", "array-contains", Store.uid)), s => onMatchesForMe(s.docs.map(d => Object.assign({ id: d.id }, d.data()))), e => console.error(e));
   ON.ready = true; setPres({ st: "idle" });
+  document.addEventListener("visibilitychange", () => setPres({}));
+  initFriends();
   setInterval(() => { if (ON.ready) setPres({}); }, 20000);
   addEventListener("pagehide", () => { try { FB.setDoc(FB.doc(FB.db, "lobby", Store.uid), { uid: Store.uid, st: "idle", at: 0 }); } catch (e) {} });
   if (S.route === "play" && !G) renderSetup();
+}
+
+// ================= friends =================
+// friendships/{a_b}: users [a,b], from, to, status "pending" | "accepted", names. Either player can remove it.
+// Friend challenges reuse matches/{id} with status "challenge" until the friend accepts.
+const FR = { list: [], ready: false };
+const frId = (a, b) => [a, b].sort().join("_");
+function frWith(uid) { return FR.list.find(f => f.users && f.users.includes(uid)); }
+function lobbyOf(uid) { const t = Date.now() - 60000; return ON.lobby.find(c => c && c.uid === uid && c.at > t); }
+function friendBadge(uid, handle) {
+  if (Store.mode !== "cloud" || !uid || uid === Store.uid) return "";
+  const f = frWith(uid);
+  if (!f) return `<button class="tag fr-add" data-fadd="${esc(uid)}" data-fname="${esc(handle || "Player")}" style="cursor:pointer;background:none">+ Friend</button>`;
+  if (f.status === "accepted") return `<span class="tag">Friend</span>`;
+  return f.from === Store.uid ? `<span class="tag" style="opacity:.7">Requested</span>` : `<button class="tag" data-facc="${esc(f.id)}" style="cursor:pointer;background:none">Accept</button>`;
+}
+function friendsHtml() {
+  if (Store.mode !== "cloud") return "";
+  const me = Store.uid, incoming = FR.list.filter(f => f.status === "pending" && f.to === me), outgoing = FR.list.filter(f => f.status === "pending" && f.from === me), friends = FR.list.filter(f => f.status === "accepted");
+  const other = f => f.users.find(u => u !== me), nm = f => esc((f.names && f.names[other(f)]) || "Player");
+  const row = (f, right, sub) => `<div class="bot" style="cursor:default"><div class="av" style="background:#c9b8f0">${nm(f)[0] || "P"}</div><div><b>${nm(f)}</b><small>${sub}</small></div><span style="margin-left:auto;display:flex;gap:4px">${right}</span></div>`;
+  let h = `<div class="lab" style="margin-top:6px">Friends</div>`;
+  if (incoming.length) h += incoming.map(f => row(f, `<button class="btn" data-facc="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Accept</button><button class="btn" data-fdel="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Decline</button>`, "Wants to be your friend")).join("");
+  if (friends.length) h += friends.sort((a, b) => (lobbyOf(other(b)) ? 1 : 0) - (lobbyOf(other(a)) ? 1 : 0)).map(f => { const l = lobbyOf(other(f)), busy = l && (l.st === "game" || l.st === "queue"); return row(f, (l && !busy ? `<button class="btn" data-fch="${esc(other(f))}" style="min-height:32px;padding:4px 10px">Challenge</button>` : "") + `<button class="btn" data-fdel="${esc(f.id)}" title="Remove friend" aria-label="Remove friend" style="min-height:32px;padding:4px 8px">✕</button>`, l ? `<span style="color:var(--win)">●</span> ${esc(l.act || "Online")}` : "Offline"); }).join("");
+  if (outgoing.length) h += outgoing.map(f => row(f, `<button class="btn" data-fdel="${esc(f.id)}" style="min-height:32px;padding:4px 10px">Cancel</button>`, "Request sent")).join("");
+  if (!incoming.length && !friends.length && !outgoing.length) h += `<div class="empty" style="padding:8px">No friends yet. Tap "+ Friend" next to someone online, or search below.</div>`;
+  h += `<div class="custom" style="margin-top:6px"><input id="frSearch" type="text" placeholder="Find a player by name" style="flex:1;width:auto;padding:7px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px"></div><div id="frResults"></div>`;
+  return h;
+}
+function renderFriendsBox() { const b = $("#friendsBox"); if (!b) { bindFriends(); return; } const q = $("#frSearch") ? $("#frSearch").value : ""; const focused = document.activeElement && document.activeElement.id === "frSearch"; b.innerHTML = friendsHtml(); if ($("#frSearch")) { $("#frSearch").value = q; if (focused) $("#frSearch").focus(); renderFrResults(); } bindFriends(); }
+function renderFrResults() {
+  const el = $("#frResults"), q = ($("#frSearch") ? $("#frSearch").value : "").trim().toLowerCase(); if (!el) return;
+  if (q.length < 2) { el.innerHTML = ""; return; }
+  const hits = (S.board || []).filter(p => p.uid !== Store.uid && String(p.handle || "").toLowerCase().includes(q)).slice(0, 8);
+  el.innerHTML = hits.length ? hits.map(p => `<div class="bot" style="cursor:default"><div class="av" style="background:#9fd3f5">${esc(String(p.handle || "P")[0].toUpperCase())}</div><div><b>${esc(p.handle || "Player")}</b> ${friendBadge(p.uid, p.handle)}<small>${lobbyOf(p.uid) ? esc(lobbyOf(p.uid).act || "Online") : "Offline"}</small></div></div>`).join("") : `<div class="empty" style="padding:8px">No player with that name.</div>`;
+  bindFriends();
+}
+function bindFriends() {
+  const s = $("#frSearch"); if (s && !s.dataset.bound) { s.dataset.bound = 1; s.oninput = renderFrResults; }
+  document.querySelectorAll("[data-fadd]").forEach(b => b.onclick = e => { e.stopPropagation(); sendFriend(b.dataset.fadd, b.dataset.fname); });
+  document.querySelectorAll("[data-facc]").forEach(b => b.onclick = e => { e.stopPropagation(); FB.updateDoc(FB.doc(FB.db, "friendships", b.dataset.facc), { status: "accepted", acceptedAt: Date.now() }).then(() => toast("Friend added.")).catch(frErr); });
+  document.querySelectorAll("[data-fdel]").forEach(b => b.onclick = e => { e.stopPropagation(); FB.deleteDoc(FB.doc(FB.db, "friendships", b.dataset.fdel)).catch(frErr); });
+  document.querySelectorAll("[data-fch]").forEach(b => b.onclick = e => { e.stopPropagation(); challengeFriend(b.dataset.fch); });
+}
+function frErr(e) { console.error(e); toast(e && e.code === "permission-denied" ? "Friends need the updated database rules." : "Couldn't update friends."); }
+function sendFriend(uid, name) {
+  const me = Store.uid, f = { users: [me, uid].sort(), from: me, to: uid, status: "pending", names: { [me]: S.player ? S.player.handle : "Player", [uid]: String(name || "Player").slice(0, 20) }, created: Date.now() };
+  FB.setDoc(FB.doc(FB.db, "friendships", frId(me, uid)), f).then(() => toast("Friend request sent.")).catch(frErr);
+}
+function initFriends() {
+  FB.onSnapshot(FB.query(FB.collection(FB.db, "friendships"), FB.where("users", "array-contains", Store.uid)), s => {
+    const before = new Set(FR.list.filter(f => f.status === "pending" && f.to === Store.uid).map(f => f.id));
+    FR.list = s.docs.map(d => Object.assign({ id: d.id }, d.data())); FR.ready = true;
+    for (const f of FR.list) if (f.status === "pending" && f.to === Store.uid && !before.has(f.id) && FR.seenOnce) toast(((f.names && f.names[f.from]) || "Someone") + " sent you a friend request.");
+    FR.seenOnce = true; renderFriendsBox(); const ol = $("#onlist"); if (ol) ol.innerHTML = onlineListHtml(); bindFriends();
+  }, frErr);
+}
+function challengeFriend(uid) {
+  if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
+  const tc = S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc, cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
+  const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
+  const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
+  const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
+  FB.setDoc(FB.doc(FB.db, "matches", id), m).then(() => { ON.myChallenge = id; toast("Challenge sent: " + tcLabel(tc) + " rated. Waiting for " + m.names[uid] + "…", 6000); setTimeout(() => { if (ON.myChallenge === id) { ON.myChallenge = null; FB.updateDoc(FB.doc(FB.db, "matches", id), { status: "void" }).catch(() => {}); toast(m.names[uid] + " didn't answer the challenge."); } }, 60000); }).catch(frErr);
+}
+function handleChallenge(m) {
+  if (!m || !m.challenger) return; const me = Store.uid;
+  if (m.status === "challenge" && m.challenged === me && !ON.seen[m.id] && Date.now() - m.created < 60000 && !(G && !G.over)) {
+    ON.seen[m.id] = 1;
+    confirmBox("Challenge", `${m.names[m.challenger] || "A friend"} challenges you to a rated ${tcLabel(m.tc)} game.`, "Accept", "Decline").then(ok => {
+      if (!ok || (G && !G.over)) { FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "declined" }).catch(() => {}); return; }
+      FB.updateDoc(FB.doc(FB.db, "matches", m.id), { status: "active", accepted: true }).then(() => { if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, Object.assign({}, m, { status: "active" }), false); }).catch(frErr);
+    });
+  } else if (m.challenger === me && ON.myChallenge === m.id) {
+    if (m.status === "active" && m.accepted) { ON.myChallenge = null; ON.seen[m.id] = 1; if (ON.mine.st === "queue") leaveQueue(); setPres({ st: "game", matchId: m.id }); startOnline(m.id, m, true); if (G) G.confirmed = true; }
+    else if (m.status === "declined") { ON.myChallenge = null; toast((m.names[m.challenged] || "Your friend") + " declined the challenge."); }
+  }
 }
 // ================= sign in =================
 function openSignIn() {
@@ -1391,6 +1482,7 @@ function renderChips() {
 $("#meBtn").onclick = () => { if (Store.mode === "local") openSignIn(); else if (!S.player && S.playerLoaded === false && Store.mode !== "connecting") askHandle(true); else location.hash = "profile"; };
 function go(route) { if (location.hash.slice(1) !== route) history.replaceState(null, "", "#" + route); S.route = route; renderRoute(); }
 function renderRoute() {
+  if (typeof ON !== "undefined" && ON.ready) setTimeout(() => setPres({}), 0);
   const r = S.route, arena = ["play", "review", "analysis"].includes(r);
   $("#arenaView").hidden = !arena; for (const v of ["profile", "archive", "leaderboard"]) $("#" + v + "View").hidden = r !== v;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === r || (r === "review" && a.dataset.r === "archive")));
