@@ -541,10 +541,13 @@ function renderBars() {
 }
 function renderEvalBar() {
   const live = S.route === "play" && G && G.assist && G.assistOn && G.showEv && LA.gid === G.id && LA.eval ? LA.eval : null;
-  const show = (S.route === "review" && RV && RV.data) || (S.route === "analysis" && AN.eval) || !!live;
+  // The bar keeps its place (and last value) while Synapse thinks, so the board never shifts sideways.
+  if (AN.eval) AN.lastEval = AN.eval;
+  const liveOn = S.route === "play" && G && G.assist && G.assistOn && G.showEv;
+  const show = (S.route === "review" && RV && RV.data) || S.route === "analysis" || liveOn;
   $("#ebar").hidden = !show; if (!show) return;
   let cp = 0, mate = 0;
-  if (live) { cp = live.cp; mate = live.mate || 0; } else if (S.route === "review") { cp = RV.data.evals[RV.ply]; mate = RV.data.mates[RV.ply]; } else { cp = AN.eval.cp; mate = AN.eval.mate; }
+  if (liveOn) { if (live) { cp = live.cp; mate = live.mate || 0; } } else if (S.route === "review") { cp = RV.data.evals[RV.ply]; mate = RV.data.mates[RV.ply]; } else { const e = AN.eval || AN.lastEval; if (e) { cp = e.cp; mate = e.mate; } }
   const fl = flip(), wp = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
   $("#ebar").style.transform = fl ? "rotate(180deg)" : "";
   $("#ebFill").style.height = Math.max(3, Math.min(97, wp)) + "%";
