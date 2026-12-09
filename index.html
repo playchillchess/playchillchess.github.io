@@ -35,6 +35,8 @@ h1,h2,h3{font-family:Sora,Inter,sans-serif;line-height:1.1;margin:0;text-wrap:ba
 .logo svg{width:28px;height:28px}
 nav.main{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1}
 nav.main a{padding:8px 12px;border-radius:8px;color:var(--muted);text-decoration:none;font-weight:600;white-space:nowrap}
+nav.main a{flex:none}
+@media(max-width:600px){nav.main a{padding:7px 9px;font-size:15px}nav.main{-webkit-overflow-scrolling:touch;mask-image:linear-gradient(90deg,#000 90%,transparent)}}
 nav.main a:hover{color:var(--ink);background:var(--panel2)}
 nav.main a.on{color:var(--ink);background:var(--panel2)}
 .chips{display:flex;gap:6px;align-items:center;flex:none}
@@ -79,7 +81,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 .sq.lm::before{background:var(--hl)}.sq.sl::before{background:var(--sel)}.sq.pm::before{background:var(--pre)}
 .sq.ck::before{background:radial-gradient(circle,rgba(230,60,50,.9),rgba(230,60,50,0) 72%)}
 .sq.tg::after{content:"";position:absolute;left:36%;top:36%;width:28%;height:28%;border-radius:50%;background:rgba(20,24,30,.28);z-index:2;pointer-events:none}
-.sq.tg.tc::after{left:4%;top:4%;width:92%;height:92%;background:none;border:6px solid rgba(20,24,30,.28)}
+.sq.tg.tc::after{left:5%;top:5%;width:90%;height:90%;box-sizing:border-box;background:none;border:max(3px,min(6px,.8vw)) solid rgba(20,24,30,.28)}
 .pc{position:absolute;inset:3%;width:94%;height:94%;z-index:3;pointer-events:none;filter:drop-shadow(0 2px 1px rgba(0,0,0,.25))}
 .pc.mv{transition:transform .16s ease-out}
 .co{position:absolute;font:700 11px/1 Inter;z-index:2;opacity:.85;pointer-events:none}
