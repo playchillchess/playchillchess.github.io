@@ -1655,19 +1655,31 @@ function renderReviewPanel() {
 }
 function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return; el.innerHTML = moveListHtml(RV.rec.sans, RV.ply, RV.data && RV.data.cls); el.querySelectorAll("[data-ply]").forEach(s => s.onclick = () => reviewGo(+s.dataset.ply)); const c = el.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" }); }
 // Estimated playing strength for one side of a game, from Synapse's evaluations (white POV cp per ply).
-// Same scale as placement: rating ~ 3100*e^(-0.01*ACPL) blended with accuracy, minus extra blunders/mistakes.
+// 1) Each move gets Lichess's move accuracy from the drop in winning chance. Moves played when the game was
+//    already decided (one side above ~90% or below ~10%) count only 25%, so cruising in a won position or
+//    flailing in a lost one doesn't distort the number, and evals aren't clipped so big blunders count fully.
+// 2) That weighted accuracy (averaged with the review's game accuracy when we have it) maps to Elo on a scale
+//    anchored to how accuracy tracks rating in practice: ~50% ≈ 450, 70% ≈ 1000, 80% ≈ 1450, 90% ≈ 2100, 97%+ ≈ 2800.
+// 3) Real blunders/mistakes (in undecided positions) cost extra, and short games are pulled toward 1000.
+const ELO_MAP = [[0, 150], [40, 250], [50, 450], [60, 700], [70, 1000], [75, 1200], [80, 1450], [85, 1750], [90, 2100], [93, 2350], [95, 2550], [97, 2800], [100, 3100]];
+function accToElo(a) { a = Math.max(0, Math.min(100, a)); for (let k = 1; k < ELO_MAP.length; k++) { const [a1, e1] = ELO_MAP[k - 1], [a2, e2] = ELO_MAP[k]; if (a <= a2) return e1 + (e2 - e1) * (a - a1) / (a2 - a1); } return 3100; }
 function estElo(evals, side, first, acc) {
-  const clip = v => Math.max(-1000, Math.min(1000, +v || 0)); let lossSum = 0, n = 0, bl = 0, mi = 0;
+  let wsum = 0, asum = 0, n = 0, bl = 0, mi = 0;
   for (let i = 0; i + 1 < evals.length; i++) {
     if (evals[i] == null || evals[i + 1] == null) continue;
     const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
-    const sg = mover === "w" ? 1 : -1, loss = Math.max(0, sg * (clip(evals[i]) - clip(evals[i + 1])));
-    lossSum += loss; n++; if (loss >= 300) bl++; else if (loss >= 100) mi++;
+    const sg = mover === "w" ? 1 : -1, before = winPct(sg * evals[i]), after = winPct(sg * evals[i + 1]);
+    const drop = Math.max(0, before - after), moveAcc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+    const decided = before > 90 || before < 10, w = decided ? 0.25 : 1;
+    wsum += w; asum += w * moveAcc; n++;
+    if (!decided) { if (drop >= 30) bl++; else if (drop >= 20) mi++; }
   }
-  if (n < 4) return null;
-  const acpl = lossSum / n, fromAcpl = 3100 * Math.exp(-0.01 * acpl), exp = Math.max(0.5, n * 0.06);
-  let e = acc != null && Number.isFinite(+acc) ? 0.5 * fromAcpl + 0.5 * 3100 * Math.exp(-0.01 * Math.max(0, (100 - acc) * 2.2)) : fromAcpl;
-  e -= 60 * Math.max(0, bl - exp / 2) + 20 * Math.max(0, mi - exp);
+  if (n < 4 || !wsum) return null;
+  let a = asum / wsum; if (acc != null && Number.isFinite(+acc)) a = 0.5 * a + 0.5 * +acc;
+  let e = accToElo(a);
+  const perMove = n / 40;                                   // a typical 40-move game "allows" ~1 blunder at club level
+  e -= 90 * Math.max(0, bl - Math.max(0.5, perMove)) + 35 * Math.max(0, mi - Math.max(1, 2 * perMove));
+  const conf = Math.min(1, n / 20); e = 1000 + (e - 1000) * conf;   // few moves → less sure, stay near the middle
   return Math.round(Math.max(100, Math.min(3200, e)) / 25) * 25;
 }
 function renderReviewInfo() {
