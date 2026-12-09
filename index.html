@@ -976,8 +976,8 @@ async function checkActive() {
 // ================= review =================
 const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], excellent: ["!", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], blunder: ["??", "#d9463e", "Blunder"] };
 function clsBadge(c) { const x = CLS[c]; return x ? `<span class="cls" style="background:${x[1]}" title="${x[2]}">${x[0]}</span>` : ""; }
-// Win% follows the Lichess sigmoid. Keep mate scores near 0/100 instead of clipping them at +/-20 pawns.
-const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+// Lichess WinPercent: centipawns are capped at +/-1000 before the sigmoid; mate scores use the same ceiling.
+const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, Math.min(1000, cp)))) - 1);
 // Lichess-style move score plus its volatility-weighted / harmonic game aggregation.
 function moveAccuracyFromLoss(loss) {
   const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * loss) - 3.166924740191411;
