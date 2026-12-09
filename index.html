@@ -1388,22 +1388,38 @@ const PL_ACC_ELO = [[0, 100], [50, 300], [60, 500], [70, 750], [80, 1050], [85, 
 const BLUNDER_ELO = [[0, 1700], [0.5, 1450], [1, 1250], [1.8, 1050], [2.7, 900], [3.2, 800], [4.5, 600], [6, 400], [9, 200]];
 const MISTAKE_ELO = [[0, 1900], [0.5, 1700], [1, 1500], [2, 1250], [3, 1050], [4.5, 850], [6, 650], [8, 400], [11, 200]];
 const GOOD_ELO = [[0, 100], [0.3, 350], [0.45, 650], [0.55, 900], [0.65, 1150], [0.75, 1450], [0.85, 1800], [0.92, 2150], [1, 2600]];
+// Synapse's own judgement: average centipawn loss against its evaluations (strict placement scale).
+const ACPL_ELO = [[0, 2200], [15, 1900], [25, 1650], [35, 1400], [50, 1150], [70, 900], [100, 650], [150, 400], [250, 200]];
 function placementPerf(evals, cls, side, first, acc) {
-  let n = 0, wsum = 0, bl = 0, mi = 0, good = 0;
+  // Five views of the same game, so no single number decides it:
+  //  moves  – blunders + misses per 40 moves, mistakes (inaccuracy = half) per 40 moves,
+  //           share of best/excellent/great moves outside the opening book (book moves are free, so they don't count)
+  //  Synapse – average centipawn loss against Synapse's evaluations
+  //  accuracy – the smallest weight, since it's a summary of the same moves
+  // Moves in already-decided positions count 25%. Brilliant moves earn a small bonus.
+  let n = 0, wsum = 0, bl = 0, mi = 0, good = 0, nonBook = 0, loss = 0, brill = 0;
+  const clip = v => Math.max(-1000, Math.min(1000, +v || 0));
   for (let i = 0; i < cls.length; i++) {
     const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
     const sg = mover === "w" ? 1 : -1, before = winPct(sg * evals[i]), w = before > 90 || before < 10 ? 0.25 : 1, c = cls[i];
-    n++; wsum += w;
+    n++; wsum += w; loss += w * Math.max(0, sg * (clip(evals[i]) - clip(evals[i + 1])));
     if (c === "blunder" || c === "miss") bl += w; else if (c === "mistake") mi += w; else if (c === "inaccuracy") mi += 0.5 * w;
-    if (["brilliant", "great", "best", "excellent", "book"].includes(c)) good += w;
+    if (c === "brilliant") brill++;
+    if (c !== "book") { nonBook += w; if (["brilliant", "great", "best", "excellent"].includes(c)) good += w; }
   }
   if (n < 6 || wsum < 3) return null;
   const per40 = 40 / wsum;
-  const views = { acc: lerpTable(PL_ACC_ELO, acc), blunders: lerpTable(BLUNDER_ELO, bl * per40), mistakes: lerpTable(MISTAKE_ELO, mi * per40), best: lerpTable(GOOD_ELO, good / wsum) };
-  const avg = 0.35 * views.acc + 0.3 * views.blunders + 0.15 * views.mistakes + 0.2 * views.best;
-  const lo = Math.min(views.acc, views.blunders, views.mistakes, views.best);
-  let elo = 0.5 * avg + 0.5 * lo;                                // strict: half of it is your weakest part of the game
-  const conf = Math.min(1, wsum / 25); elo = 900 + (elo - 900) * conf;   // short games say less
+  const views = {
+    blunders: lerpTable(BLUNDER_ELO, bl * per40),
+    mistakes: lerpTable(MISTAKE_ELO, mi * per40),
+    best: nonBook ? lerpTable(GOOD_ELO, good / nonBook) : 900,
+    synapse: lerpTable(ACPL_ELO, loss / wsum),
+    acc: lerpTable(PL_ACC_ELO, acc),
+  };
+  const avg = 0.25 * views.blunders + 0.15 * views.mistakes + 0.2 * views.best + 0.25 * views.synapse + 0.15 * views.acc;
+  const lo = Math.min(views.blunders, views.mistakes, views.best, views.synapse);
+  let elo = 0.6 * avg + 0.4 * lo + Math.min(150, 50 * brill);   // strict: 40% is your weakest part (accuracy left out of that)
+  const conf = Math.min(1, wsum / 25); elo = 900 + (elo - 900) * conf;
   return { elo: Math.round(Math.max(100, Math.min(3000, elo))), n, views, blunders: bl, mistakes: mi };
 }
 async function finishPlacementGame(g, rec, score, at) {
