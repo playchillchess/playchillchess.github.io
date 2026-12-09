@@ -666,13 +666,12 @@ function onlineListHtml() {
   const list = others(); if (!list.length) return `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
   return list.slice(0, 30).map(c => { const st = c.st === "queue" ? "in queue " + (c.q ? esc(tcLabel({ b: +c.q.b, i: +c.q.i })) : "") : c.st === "game" ? "playing" : "idle"; return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b><small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
-// Placement opponents move toward the player's estimate in steps of at most 700 Elo per game, to the exact unit.
+// Placement opponents are set straight to the player's current estimate (no step limit), to the exact unit.
 function placementOpponentElo(placement) {
   const hist = placement.history || [];
   if (!hist.length) return 1500;
   const last = Number(hist[hist.length - 1].opponentElo) || 1500, est = Number(placement.rating && placement.rating.r) || 1500;
-  const step = Math.max(-700, Math.min(700, est - last));
-  return Math.max(100, Math.min(3200, Math.round(last + step)));
+  return Math.max(100, Math.min(3300, Math.round(est)));
 }
 function startPlacementGame() {
   const p = S.player, placement = p && p.placement;
@@ -991,9 +990,9 @@ async function finishPlacementGame(g, rec, score, at) {
   const base = current.rating || newRating(1500);
   // Result first (Glicko-2 vs the bot), then pulled toward the review's play-quality estimate.
   // The pull grows with how many moves were reviewed (up to 50%), so short games count less.
-  const nextRaw = glicko(Object.assign({}, base, { rd: Math.max(base.rd, 200) }), botRating(g.bot.elo), score, at, 700);
-  if (perf != null) { const w = Math.min(0.5, myMoves / 60); nextRaw.r = nextRaw.r + w * (perf - nextRaw.r); }
-  nextRaw.r = Math.max(base.r - 700, Math.min(base.r + 700, Math.max(100, nextRaw.r)));
+  const nextRaw = glicko(Object.assign({}, base, { rd: Math.max(base.rd, 200) }), botRating(g.bot.elo), score, at, Infinity);
+  if (perf != null) { const w = Math.min(0.6, myMoves / 50); nextRaw.r = nextRaw.r + w * (perf - nextRaw.r); }
+  nextRaw.r = Math.max(100, nextRaw.r);   // no per-game cap during placement
   const rating = Object.assign({}, base, nextRaw, { n: (base.n || 0) + 1, w: (base.w || 0) + (outcomeKey === "w" ? 1 : 0), d: (base.d || 0) + (outcomeKey === "d" ? 1 : 0), l: (base.l || 0) + (outcomeKey === "l" ? 1 : 0), last: at });
   const history = (current.history || []).slice(0, PLACEMENT_MATCHES - 1);
   history.push({ opponentElo: g.bot.elo, score });
