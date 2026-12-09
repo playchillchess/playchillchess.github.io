@@ -167,6 +167,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 textarea.fen,input.fen{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:13px/1.4 "JetBrains Mono",monospace}
 .pzmsg b{display:block;font-size:17px;margin-bottom:2px}
 .sq{position:relative}.sqb{position:absolute;top:-6%;right:-6%;width:38%;height:38%;border-radius:50%;color:#fff;font:800 clamp(9px,1.6vw,15px)/1 Inter,sans-serif;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 5px rgba(0,0,0,.4);z-index:3;pointer-events:none}
+.chatlog{max-height:170px;min-height:60px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px;background:var(--bg)}.cm{margin:2px 0;overflow-wrap:anywhere}.cm.me b{color:var(--acc)}#chatIn{width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px;box-sizing:border-box}
 .engline{font:500 13.5px/1.5 "JetBrains Mono",monospace;color:var(--muted);overflow-wrap:anywhere}
 .engline b{color:var(--ink);font-size:16px;margin-right:6px}
 </style>
@@ -1010,20 +1011,21 @@ function liveGamesHtml() {
 }
 function bindWatch() { document.querySelectorAll("[data-watch]").forEach(b => b.onclick = e => { e.stopPropagation(); watchGame(b.dataset.watch); }); }
 function renderWatchPanel() {
-  if (S.route !== "watch") return; const side = $("#side"), m = SP.m;
+  if (S.route !== "watch") return; const side = $("#side"), m = SP.m, ci = $("#chatIn"), keep = ci ? [ci.value, document.activeElement === ci] : null;
   if (!m) { side.innerHTML = `<div class="sh"><h2>Opening game…</h2><p>Connecting to the live game.</p></div><div class="sb"><button class="btn" id="wX">Back</button></div>`; $("#wX").onclick = () => stopWatching(); return; }
   const nm = u => esc(String((m.names || {})[u] || "Player")), mv = Array.isArray(m.moves) ? m.moves : [], sans = sansOf(START, mv);
   const st = m.res ? resultText({ winner: m.res.winner === "w" || m.res.winner === "b" ? m.res.winner : null, reason: String(m.res.reason || "agreement") }) : m.status === "void" || m.status === "declined" ? "Game cancelled" : m.status === "challenge" ? "Waiting for the challenge to be accepted" : (mv.length % 2 ? "Black" : "White") + " to move";
   side.innerHTML = `<div class="sh"><h2>${nm(m.white)} vs ${nm(m.black)}</h2><p>Spectating · ${esc(tcLabel(m.tc))} ${m.casual || m.ev ? "casual" : "rated"} ${CAT_NAME[m.cat] || ""}</p></div><div class="sb">
     <div class="status">${esc(st)}</div>
     <div class="moves" id="wmoves">${moveListHtml(sans, sans.length)}</div>
+    ${chatHtml()}
     <div class="btns"><button class="btn" id="wFl">Flip</button>${m.res ? `<button class="btn" id="wAn">Analyze</button>` : ""}<button class="btn" id="wX">Stop watching</button></div>
     <div><div class="lab">Other live games</div><div id="livelist">${liveGamesHtml()}</div></div>
   </div>`;
   const w = $("#wmoves"); w.scrollTop = w.scrollHeight;
   $("#wFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
   if ($("#wAn")) $("#wAn").onclick = () => { AN.start = START; AN.moves = mv.slice(); AN.ply = mv.length; stopWatching(true); go("analysis"); };
-  $("#wX").onclick = () => stopWatching(); bindWatch();
+  $("#wX").onclick = () => stopWatching(); bindWatch(); bindChat(); if (keep && $("#chatIn")) { $("#chatIn").value = keep[0]; if (keep[1]) $("#chatIn").focus(); }
 }
 
 // ================= puzzles =================
@@ -1138,6 +1140,49 @@ function renderPuzzlePanel() {
   if (b("#pzRetry")) b("#pzRetry").onclick = () => { const c2 = PZ.cur; PZ.moves = c2.all.slice(); PZ.idx = 0; PZ.helped = 0; PZ.wrong = null; PZ.state = "solve"; BS.arrows = []; BS.sel = -1; renderBoard(); renderPuzzlePanel(); };
   if (b("#pzAn")) b("#pzAn").onclick = () => { AN.start = START; AN.moves = PZ.moves.slice(); AN.ply = AN.moves.length; go("analysis"); };
   b("#pzFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
+}
+// ================= in-game chat =================
+// Online and spectated games: matches/{id}/chat/{msg}. Bot games: local chat, the bot answers.
+const CH = { key: null, msgs: [], unsub: null };
+const BOT_LINES = { hi: ["Hi! Good luck.", "Hello! Have fun.", "Hey, let's play."], gg: ["gg!", "Good game!", "gg, well played."], nice: ["Thanks!", "Appreciate it.", "Nice one yourself."], other: ["🙂", "Let's see how this goes.", "Interesting position.", "Thinking…", "Good luck!"] };
+function chatKey() { if (S.route === "watch" && SP.id) return "m:" + SP.id; if (S.route === "play" && G) return G.online && G.gid ? "m:" + G.gid : "b:" + G.id; return null; }
+function chatHtml() { return `<div class="chat"><div class="lab">Chat</div><div class="chatlog" id="chatLog"></div><input id="chatIn" type="text" maxlength="200" placeholder="${Store.mode === "cloud" || (G && !G.online && S.route === "play") ? "Say something… (Enter to send)" : "Sign in to chat"}" autocomplete="off"></div>`; }
+function renderChat() {
+  const el = $("#chatLog"); if (!el) return; const me = Store.uid;
+  el.innerHTML = CH.msgs.length ? CH.msgs.map(m => `<div class="cm${m.from === me ? " me" : ""}"><b>${esc(m.name || "Player")}${m.spec ? " 👁" : ""}</b> ${esc(m.text)}</div>`).join("") : `<div class="empty" style="padding:6px">No messages yet.</div>`;
+  el.scrollTop = el.scrollHeight;
+}
+function bindChat() {
+  const k = chatKey(); if (!k) return;
+  if (CH.key !== k) {
+    if (CH.unsub) CH.unsub(); CH.unsub = null; CH.key = k; CH.msgs = [];
+    if (k.startsWith("m:") && Store.mode === "cloud") {
+      const id = k.slice(2);
+      CH.unsub = FB.onSnapshot(FB.query(FB.collection(FB.db, "matches", id, "chat"), FB.limit(300)), s => {
+        if (CH.key !== k) return; const before = CH.msgs.length;
+        CH.msgs = s.docs.map(d => d.data()).filter(m => m && m.text).sort((a, b) => a.at - b.at);
+        if (CH.msgs.length > before && before && CH.msgs[CH.msgs.length - 1].from !== Store.uid) sfx("move");
+        renderChat();
+      }, e => console.error(e));
+    }
+  }
+  renderChat();
+  const inp = $("#chatIn"); if (!inp) return;
+  inp.onkeydown = e => { if (e.key !== "Enter") return; e.preventDefault(); const t = inp.value.trim().slice(0, 200); if (!t) return; inp.value = ""; sendChat(t); };
+}
+function sendChat(text) {
+  const k = CH.key; if (!k) return;
+  const name = S.player ? S.player.handle : "Guest";
+  if (k.startsWith("b:")) {
+    CH.msgs.push({ from: Store.uid || "me", name, text, at: Date.now() }); renderChat();
+    const g = G, low = text.toLowerCase(), set = /\b(gg|good game|wp)\b/.test(low) ? "gg" : /\b(hi|hello|hey|glhf|gl)\b/.test(low) ? "hi" : /\b(nice|wow|good|great)\b/.test(low) ? "nice" : "other";
+    setTimeout(() => { if (CH.key !== k || !g) return; const l = BOT_LINES[set]; CH.msgs.push({ from: "bot", name: g.bot.name, text: l[Math.floor(Math.random() * l.length)], at: Date.now() }); renderChat(); }, 700 + Math.random() * 1200);
+    return;
+  }
+  if (Store.mode !== "cloud" || !Store.uid) { toast("Sign in to chat."); return; }
+  const id = k.slice(2), spec = S.route === "watch";
+  const mid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  FB.setDoc(FB.doc(FB.db, "matches", id, "chat", mid), { from: Store.uid, name: String(name).slice(0, 20), text, at: Date.now(), spec }).catch(e => { console.error(e); toast(e && e.code === "permission-denied" ? "Chat needs the updated database rules." : "Message didn't send."); });
 }
 // ================= sign in =================
 function openSignIn() {
@@ -1264,8 +1309,9 @@ function renderGamePanel() {
     <div class="moves" id="gmoves"></div>
     <div class="btns" id="gctl"></div>
     <div class="btns" id="gpm" hidden></div>
+    ${chatHtml()}
   </div>`;
-  renderGameMoves(); renderGameCtl(); updateStatus(); renderLive();
+  renderGameMoves(); renderGameCtl(); updateStatus(); renderLive(); bindChat();
 }
 function moveListHtml(sans, cur, cls) {
   let h = ""; for (let i = 0; i < sans.length; i += 2) {
