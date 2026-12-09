@@ -666,9 +666,14 @@ function onlineListHtml() {
   const list = others(); if (!list.length) return `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
   return list.slice(0, 30).map(c => { const st = c.st === "queue" ? "in queue " + (c.q ? esc(tcLabel({ b: +c.q.b, i: +c.q.i })) : "") : c.st === "game" ? "playing" : "idle"; return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b><small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
+// Placement opponents move toward the player's estimate in limited steps (at most 300 Elo per game),
+// so one lucky or unlucky game can't throw the next opponent far off.
 function placementOpponentElo(placement) {
-  if (!(placement.games || 0)) return 1500;
-  return Math.max(800, Math.min(2400, Math.round((placement.rating && placement.rating.r || 1500) / 50) * 50));
+  const hist = placement.history || [];
+  if (!hist.length) return 1500;
+  const last = Number(hist[hist.length - 1].opponentElo) || 1500, est = Number(placement.rating && placement.rating.r) || 1500;
+  const step = Math.max(-300, Math.min(300, est - last));
+  return Math.max(600, Math.min(2400, Math.round((last + step) / 50) * 50));
 }
 function startPlacementGame() {
   const p = S.player, placement = p && p.placement;
@@ -876,7 +881,7 @@ function oppTurn() { if (G && G.online) { pubGame(); updateStatus(); return; } b
 async function botTurn() {
   const g = G; if (!g || g.over) return; const tok = ++g.token, bc = turnOf(g), clk = remaining(bc), opp = remaining(g.me);
   updateStatus();
-  const msg = { cmd: "move", fen: g.start, moves: g.moves.slice(), elo: g.bot.elo, style: g.bot.style || "synapse" };
+  const msg = { cmd: "move", fen: g.start, moves: g.moves.slice(), elo: g.bot.elo, style: g.bot.style || "synapse", clk: g.tc.d ? null : clk };
   if (g.bot.elo >= 3300) { if (g.tc.d) msg.time = 2500; else if (!g.started) msg.time = 250; else msg.clock = { my: clk, opp, inc: g.tc.i * 1000, overhead: 120 }; msg.contempt = g.bot.style && g.bot.style !== "synapse" ? 0 : 10; }
   else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(60, clk / 40));
   const t0 = now(); let res;
@@ -1085,18 +1090,18 @@ const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, 
 // Lichess move-accuracy curve, including its published +1 uncertainty allowance.
 function moveAccuracyFromLoss(loss) {
   const raw = 103.1668100711649 * Math.exp(-0.04354415386753951 * loss) - 3.166924740191411;
-  return Math.max(0, Math.min(100, raw + 1));
+  return Math.max(0, Math.min(100, raw));
 }
 function aggregateGameAccuracy(entries) {
   if (!entries.length) return 0;
   const weightTotal = entries.reduce((sum, entry) => sum + entry.weight, 0);
   const weighted = entries.reduce((sum, entry) => sum + entry.value * entry.weight, 0) / weightTotal;
-  const harmonic = entries.some(entry => entry.value <= 0)
-    ? 0
-    : entries.length / entries.reduce((sum, entry) => sum + 1 / entry.value, 0);
+  // floor each move at 1 so one 0% move can't zero the whole harmonic half
+  const harmonic = entries.length / entries.reduce((sum, entry) => sum + 1 / Math.max(1, entry.value), 0);
   return (weighted + harmonic) / 2;
 }
-const ACCURACY_BLEND = { lichess: 0.7, expectedPoints: 0.3 };
+// Accuracy is Lichess's published method only: the expected-points average barely moves for blunders and inflated scores.
+const ACCURACY_BLEND = { lichess: 1, expectedPoints: 0 };
 
 // Chess.com's published Expected Points categories use the loss of expected score:
 // Best 0, Excellent <.02, Good <.05, Inaccuracy <.10, Mistake <.20, otherwise Blunder.
@@ -1161,7 +1166,7 @@ function classify(rec, data) {
 function openReview(id, rec) {
   rec = rec || S.games.find(x => x.id === id); if (!rec) { toast("That game hasn't synced yet. Try again in a moment."); return; }
   if (rec.placement) { toast("Placement reviews are processed privately."); return; }
-  const cached = rec.review && rec.review.v === 3
+  const cached = rec.review && rec.review.v === 4
     && Array.isArray(rec.review.evals) && rec.review.evals.length === rec.moves.length + 1
     && Array.isArray(rec.review.cls) && rec.review.cls.length === rec.moves.length
     && rec.accuracy != null && Number.isFinite(Number(rec.accuracy)) ? rec.review : null;
@@ -1180,7 +1185,7 @@ async function runReview() {
     const previousAccuracy = hadStoredAccuracy
       ? (Number.isFinite(oldReviewAccuracy) ? oldReviewAccuracy : Number(rv.rec.accuracy))
       : null;
-    rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, accParts: c.accParts, v: 3 };
+    rv.data = { evals: d.evals, bests: d.bests, sacs: d.sacs, mates: d.mates, cls: c.cls, acc: c.acc, accParts: c.accParts, v: 4 };
     rv.running = false;
     rv.rec.review = rv.data;
     rv.rec.accuracy = newAccuracy;
@@ -1227,7 +1232,7 @@ function renderReviewInfo() {
   const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "miss", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
   el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)} accuracy</span></div></div>
-    ${d.accParts ? `<div style="font-size:12px;color:var(--muted);line-height:1.5">70% Lichess: You ${d.accParts[r.me].lichess.toFixed(1)} · ${esc(r.bot.name)} ${d.accParts[op].lichess.toFixed(1)}; 30% Expected Points: You ${d.accParts[r.me].expectedPoints.toFixed(1)} · ${esc(r.bot.name)} ${d.accParts[op].expectedPoints.toFixed(1)}</div>` : ""}
+    <div style="font-size:12px;color:var(--muted);line-height:1.5">Accuracy uses Lichess's formula: each move scored by how much winning chance it lost, combined with a harmonic mean so blunders weigh heavily.</div>
     <div class="status" style="margin-top:10px">${curTxt}</div>
     <div class="graph" id="rvgraph" title="Click to jump"><svg id="rvsvg" preserveAspectRatio="none"></svg></div>
     <table class="ctab" style="margin-top:8px"><tr><td style="color:var(--muted)"></td><td class="num">You</td><td class="num">Bot</td></tr>${Object.keys(CLS).map(k => `<tr><td>${clsBadge(k)} ${CLS[k][2]}</td><td class="num">${cnt[r.me][k] || 0}</td><td class="num">${cnt[op][k] || 0}</td></tr>`).join("")}</table>`;

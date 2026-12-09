@@ -28,7 +28,7 @@ self.onmessage = (ev) => {
       let res;
       if (d.elo >= 3300) res = style ? styledThink(core, { style, time: d.time || 0, clock: d.clock || null, contempt: d.contempt || 0 })
         : core.think({ depth: 0, time: d.time || 0, clock: d.clock || null, contempt: d.contempt || 0 }, null);
-      else res = style ? styledHumanMove(core, { elo: d.elo, time: d.time || 800, style, lastTo }) : core.humanMove({ elo: d.elo, time: d.time || 800 });
+      else res = humanPlay(core, { elo: d.elo, time: d.time || 800, style: style || "synapse", lastTo, moves: d.moves, fen: d.fen, clock: d.clk });
       postMessage({ id: d.id, type: "done", best: res.best, score: res.score || 0, depth: res.depth || 0 });
       return;
     }
