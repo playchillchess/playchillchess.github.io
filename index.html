@@ -1382,24 +1382,27 @@ function rematch() { const g = G; if (!g) return; if (g.placement) { G = null; $
 // accuracy, blunders+misses per 40 moves, mistakes per 40 moves, and share of best/excellent moves.
 // Moves in already-decided positions count 25%. The final number leans toward the weakest view.
 const lerpTable = (t, x) => { if (x <= t[0][0]) return t[0][1]; for (let k = 1; k < t.length; k++) if (x <= t[k][0]) { const [x1, y1] = t[k - 1], [x2, y2] = t[k]; return y1 + (y2 - y1) * (x - x1) / (x2 - x1); } return t[t.length - 1][1]; };
-const BLUNDER_ELO = [[0, 2900], [0.2, 2600], [0.5, 2250], [1, 1900], [1.8, 1600], [2.7, 1300], [3.2, 1050], [4.5, 750], [6, 450], [9, 200]];
-const MISTAKE_ELO = [[0, 2900], [0.3, 2700], [0.8, 2350], [1.5, 2000], [2.5, 1700], [3.5, 1400], [4.5, 1100], [6, 800], [8, 450], [11, 200]];
-const GOOD_ELO = [[0, 150], [0.25, 400], [0.35, 750], [0.45, 1050], [0.55, 1350], [0.65, 1700], [0.75, 2100], [0.85, 2500], [0.95, 2900], [1, 3000]];
+// Placement scales are deliberately strict: one clean game proves less than a whole rating history, so even a
+// blunder-free game tops out around 1700 on the blunder view and accuracy maps lower than in game review.
+const PL_ACC_ELO = [[0, 100], [50, 300], [60, 500], [70, 750], [80, 1050], [85, 1250], [90, 1550], [93, 1800], [95, 2050], [97, 2350], [99, 2700], [100, 2900]];
+const BLUNDER_ELO = [[0, 1700], [0.5, 1450], [1, 1250], [1.8, 1050], [2.7, 900], [3.2, 800], [4.5, 600], [6, 400], [9, 200]];
+const MISTAKE_ELO = [[0, 1900], [0.5, 1700], [1, 1500], [2, 1250], [3, 1050], [4.5, 850], [6, 650], [8, 400], [11, 200]];
+const GOOD_ELO = [[0, 100], [0.3, 350], [0.45, 650], [0.55, 900], [0.65, 1150], [0.75, 1450], [0.85, 1800], [0.92, 2150], [1, 2600]];
 function placementPerf(evals, cls, side, first, acc) {
   let n = 0, wsum = 0, bl = 0, mi = 0, good = 0;
   for (let i = 0; i < cls.length; i++) {
     const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
     const sg = mover === "w" ? 1 : -1, before = winPct(sg * evals[i]), w = before > 90 || before < 10 ? 0.25 : 1, c = cls[i];
     n++; wsum += w;
-    if (c === "blunder" || c === "miss") bl += w; else if (c === "mistake") mi += w; else if (c === "inaccuracy") mi += 0.35 * w;
+    if (c === "blunder" || c === "miss") bl += w; else if (c === "mistake") mi += w; else if (c === "inaccuracy") mi += 0.5 * w;
     if (["brilliant", "great", "best", "excellent", "book"].includes(c)) good += w;
   }
   if (n < 6 || wsum < 3) return null;
   const per40 = 40 / wsum;
-  const views = { acc: accToElo(acc), blunders: lerpTable(BLUNDER_ELO, bl * per40), mistakes: lerpTable(MISTAKE_ELO, mi * per40), best: lerpTable(GOOD_ELO, good / wsum) };
+  const views = { acc: lerpTable(PL_ACC_ELO, acc), blunders: lerpTable(BLUNDER_ELO, bl * per40), mistakes: lerpTable(MISTAKE_ELO, mi * per40), best: lerpTable(GOOD_ELO, good / wsum) };
   const avg = 0.35 * views.acc + 0.3 * views.blunders + 0.15 * views.mistakes + 0.2 * views.best;
-  const lo = Math.min(views.acc, views.blunders, views.best);
-  let elo = 0.7 * avg + 0.3 * lo;                                // strict: lean toward the weakest part of the game
+  const lo = Math.min(views.acc, views.blunders, views.mistakes, views.best);
+  let elo = 0.5 * avg + 0.5 * lo;                                // strict: half of it is your weakest part of the game
   const conf = Math.min(1, wsum / 25); elo = 900 + (elo - 900) * conf;   // short games say less
   return { elo: Math.round(Math.max(100, Math.min(3000, elo))), n, views, blunders: bl, mistakes: mi };
 }
