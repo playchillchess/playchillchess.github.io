@@ -1692,13 +1692,13 @@ function jnTrainStep(W, x, target, lr) {   // one SGD step on one of Jim's real 
   for (let j = 0; j < A; j++) W.b1[j] -= lr * g1[j];
 }
 const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 1); q.onupgradeneeded = () => q.result.createObjectStore("w"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H1: W.H1, H2: W.H2, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
+async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H1: W.H1, H2: W.H2, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished, code: W.code }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
 async function jnLoad() {
   if (JN.ready) return JN.ready;
   JN.ready = (async () => {
     const meta = await (await fetch("jim_meta.json", { cache: "no-cache" })).json();
     try { const db = await jnDB(); const W = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("jim"); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
-      if (W && W.ver === meta.ver) { JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
+      if (W && W.ver === meta.ver && W.code === 3 && W.H1 === meta.H1 && W.w1 && W.w1.length === 902 * meta.H1) { /* only a copy this code made itself */ JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
     const parts = await Promise.all((meta.parts || ["jim_model.bin"]).map(async p => new Uint8Array(await (await fetch(p)).arrayBuffer())));
     const buf = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); { let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; } } let off = 0;
     const layer = (rows, cols) => {   // int8 weights with one float32 scale per output column, then float32 biases
@@ -1707,7 +1707,7 @@ async function jnLoad() {
       const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
       const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
     const H1 = meta.H1, H2 = meta.H2, [w1, b1] = layer(902, H1), [w2, b2] = layer(H1, H2), [w3, b3] = layer(H2, 4096);
-    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0, polished: meta.polished ? 1 : 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
+    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0, polished: meta.polished ? 1 : 0, code: 3 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
