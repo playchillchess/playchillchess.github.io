@@ -1738,8 +1738,11 @@ async function jnSelfTrain() {
 }
 function jimNetMove(g) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
-  const x = jnEncode(g.moves.length), { out } = jnForward(JN.W, x), T = 0.85;
+  const x = jnEncode(g.moves.length), { out } = jnForward(JN.W, x), T = 0.6;
   const lg = legal.map(m => out[jnIdx(m, x.stm)] / T), mx = Math.max(...lg); let ws = lg.map(v => Math.exp(v - mx));
+  R.loadGame(g.start, g.moves); const sc = rootScores(legal, 2), best = Math.max(...sc); R.loadGame(g.start, g.moves);   // blunder guard: captures played out
+  if (best > 90000) return R.moveUci(legal[sc.indexOf(best)]);   // take a mate it sees
+  ws = ws.map((w, k) => best - sc[k] >= 200 ? w * 0.03 : w);   // moves that hang 2+ pawns: only 3% as likely
   legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });   // promotions: almost always a queen
   const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot;
   for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) return R.moveUci(legal[k]); }
