@@ -1306,35 +1306,37 @@ function learnedDelay(lb, ply, baseSec, left) {
   const mu = c[1] / c[0], sd = Math.sqrt(Math.max(0.01, c[2] / c[0] - mu * mu)), z = Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
   const ms = Math.exp(mu + sd * z) * baseSec * 1000; return Math.max(250, Math.min(ms, (left || ms) * 0.3, 60000));
 }
-// "Board sense" at a given rating: how often a player at that level NOTICES a mate in one, a free piece, a piece
-// they're about to hang, or a mate they're about to allow. Roughly: 600 sees a mate in one ~55% of the time and
-// guards its pieces ~45%, 1400 ~90% / ~80%, 2000+ almost always. Calibrated to typical blunder rates by rating.
+// Board sense by rating: every rating has its own lookahead RANGE (in plies), and each move a depth is drawn from it.
+//   600 → 1–2 plies (sees what it can take, not what comes back)     1000 → 2      1200–1500 → 2–3
+//   1700–2000 → 3–4 (sees simple combinations and mates in two)      2500+ → 4–5
+// The search is plain material + checkmate (no Synapse), capped by a node budget so the page stays smooth.
+// Then a rating-based "noise" decides how close to the best-looking move it plays: lower ratings pick worse moves
+// more often. Learned style chooses among the moves that look about equally good.
 const PV = [0, 100, 300, 320, 500, 900, 0];
-const notice = (elo, lo, hi) => Math.max(0.2, Math.min(0.99, lo + (hi - lo) * (elo - 400) / 1600));
-function moveTactics(m) {   // R is on the position before m
-  const t = R.mTo(m), mover = R.pieceAt(R.mFrom(m)) & 7, gain = PV[R.pieceAt(t) & 7] || 0;
-  R.makeMove(m);
-  if (R.status() === "checkmate") { R.unmakeMove(); return { mate: true, gain, loss: 0, allowsMate: false }; }
-  let loss = 0, allowsMate = false;
-  for (const r of R.legalMoves()) {
-    R.makeMove(r); const mated = R.status() === "checkmate"; R.unmakeMove(); if (mated) { allowsMate = true; break; }
-    const victim = R.pieceAt(R.mTo(r)) & 7; if (!victim) continue;
-    const taker = R.pieceAt(R.mFrom(r)) & 7; R.makeMove(r);
-    const recapture = R.legalMoves().some(x => R.mTo(x) === R.mTo(r)); R.unmakeMove();
-    loss = Math.max(loss, recapture ? Math.max(0, PV[victim] - PV[taker]) : PV[victim]);
-  }
-  R.unmakeMove(); return { mate: false, gain, loss, allowsMate };
+function depthRange(elo) { const lo = Math.max(1, Math.min(4, Math.floor((elo - 400) / 600) + 1)), hi = Math.max(lo, Math.min(5, Math.floor((elo - 100) / 500) + 1)); return [lo, hi]; }
+function pickDepth(elo) { const [lo, hi] = depthRange(elo); return lo + Math.floor(Math.random() * (hi - lo + 1)); }
+function matFor(white) { let v = 0; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (p) v += (p & 8 ? -1 : 1) * PV[p & 7]; } return white ? v : -v; }
+function bsSearch(d, alpha, beta, ply, st) {
+  if (++st.n > st.cap) return matFor(R.side() === 0 || R.side() === "w");
+  const status = R.status(); if (status === "checkmate") return -100000 + ply; if (status) return 0;
+  if (d <= 0) return matFor(R.side() === 0 || R.side() === "w");
+  const ms = R.legalMoves().map(m => [m, PV[R.pieceAt(R.mTo(m)) & 7] || 0]).sort((a, b) => b[1] - a[1]);
+  for (const [m] of ms) { R.makeMove(m); const v = -bsSearch(d - 1, -beta, -alpha, ply + 1, st); R.unmakeMove(); if (v > alpha) alpha = v; if (alpha >= beta) break; }
+  return alpha;
+}
+function rootScores(legal, depth) {   // score of each root move at this depth (from the mover's point of view)
+  const st = { n: 0, cap: 60000 };
+  return legal.map(m => { R.makeMove(m); const v = -bsSearch(depth - 1, -1e9, 1e9, 1, st); R.unmakeMove(); return v; });
 }
 function learnedMove(g, lb, eloIn) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   // No copying of specific moves: the bot plays in the STYLE of its rating, i.e. it picks the kind of move that
   // players at that rating pick (how often they capture, check, castle, retreat, push, or leave pieces hanging).
-  const elo = eloIn || (g.bot && g.bot.elo) || 1200;
-  const seeMate = Math.random() < notice(elo, 0.45, 0.99), seeHang = Math.random() < notice(elo, 0.35, 0.97), seeGain = Math.random() < notice(elo, 0.4, 0.97), seeThreat = Math.random() < notice(elo, 0.3, 0.95);
+  const elo = eloIn || (g.bot && g.bot.elo) || 1200, depth = pickDepth(elo);
   R.loadGame(g.start, g.moves);
-  const tac = legal.map(x => moveTactics(x));
-  if (seeMate) { const k = tac.findIndex(t => t.mate); if (k >= 0) return R.moveUci(legal[k]); }
-  const tacW = tac.map(t => { let w = 1; if (seeHang && t.loss >= 200) w *= 0.03; else if (seeHang && t.loss >= 100) w *= 0.25; if (seeThreat && t.allowsMate) w *= 0.02; if (seeGain && t.gain - t.loss >= 200) w *= 12; else if (seeGain && t.gain - t.loss >= 100) w *= 4; return w; });
+  const sc = rootScores(legal, depth), best = Math.max(...sc), T = Math.max(12, 230 - elo / 10);   // 600 → ±170 cp of slack, 2000 → ±30
+  if (best > 90000) { const k = sc.indexOf(best); R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); }   // a mate it can see
+  const tacW = sc.map(v => Math.exp(Math.max(-30, (v - best) / T)));
   if (lb && lb.feats && lb.feats.size) {
     const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); const fe = lb.feats.get(moveFeat(x)); return (fe ? (fe[0] + 0.2) / (fe[1] + 1) : 0.05) * tacW[k]; });
     let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
