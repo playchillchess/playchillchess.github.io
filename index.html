@@ -299,6 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from all of Jim's Lichess games: the kinds of moves he picks and how he uses his clock. Never copies his moves." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1383,7 +1384,7 @@ async function stepBotGame(id) {
   const gm = BB.games[id]; if (!gm) return;
   if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
   const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
-  const lb = await loadLearnBook(bot.elo).catch(() => null);
+  const lb = await bookFor(bot).catch(() => null);
   const u = learnedMove({ start: START, moves: gm.moves }, lb);
   const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
   if (!BB.games[id]) return;
@@ -1407,6 +1408,48 @@ function initBotGames() {
   clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost() && Object.keys(BB.games).length < 2) startBotGame(); }, 5000);
 }
 function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white === "bot:" + b.id || x.black === "bot:" + b.id) { const o = x.white === "bot:" + b.id ? x.black : x.white; return "Playing " + String((x.names || {})[o] || "a bot").replace(" (bot)", "") + " · watch in Live games"; } } return "Looking for a game"; }
+// ================= Lichess style bot =================
+// Learns ONE player's style from all their Lichess games (public API, read in the browser): which kinds of moves
+// they choose (same move-kind model as the learning bots) and how they use the clock per phase. Never copies moves.
+// Learned once, cached in this browser, then only new games are fetched.
+const LC = {};
+async function loadLichessBook(user) {
+  if (LC[user] && LC[user].ready && Date.now() - LC[user].at < 3600000) return LC[user];
+  if (LC[user] && LC[user].loading) return LC[user].loading;
+  const ck = "cc.lc." + user.toLowerCase(); let L;
+  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 1) L = { feats: new Map(c.feats), time: c.time, since: c.since, games: c.games }; } catch (e) {}
+  if (!L) L = { feats: new Map(), time: null, since: 0, games: 0 };
+  LC[user] = Object.assign(LC[user] || {}, { loading: (async () => {
+    if (!L.games) toast("Jim - Bot is learning from Lichess games… (first time only)", 6000);
+    try {
+      const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true&variant=standard${L.since ? "&since=" + (L.since + 1) : ""}`, { headers: { Accept: "application/x-ndjson" } });
+      const lines = (await r.text()).split("\n").filter(Boolean); let n = 0;
+      for (const line of lines) {
+        let gj; try { gj = JSON.parse(line); } catch (e) { continue; }
+        L.since = Math.max(L.since, gj.createdAt || 0);
+        if (!gj.moves || gj.variant !== "standard" || gj.initialFen) continue;
+        const me = ((gj.players.white.user || {}).id || "") === user.toLowerCase() ? "w" : ((gj.players.black.user || {}).id || "") === user.toLowerCase() ? "b" : null; if (!me) continue;
+        const sans = gj.moves.split(" "), clk = gj.clocks || [], base = gj.clock ? gj.clock.initial : 0, inc = gj.clock ? gj.clock.increment : 0;
+        R.loadGame(START, []); L.games++;
+        for (let i = 0; i < sans.length; i++) {
+          const side = i % 2 ? "b" : "w", legal = R.legalMoves(), want = sans[i].replace(/[+#]/g, "");
+          const m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+          if (side === me) {
+            for (const x of legal) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (x === m || R.moveUci(x) === R.moveUci(m)) fe[0]++; L.feats.set(fk, fe); }
+            if (base > 0 && i >= 2 && clk[i] != null && clk[i - 2] != null) { const spent = (clk[i - 2] - clk[i]) * 10 + inc * 1000, f = spent / (base * 1000);
+              if (f > 0) { L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
+          }
+          R.makeMove(m);
+        }
+        if (++n % 5 === 0) await new Promise(r => setTimeout(r, 0));
+      }
+      try { localStorage.setItem(ck, JSON.stringify({ v: 1, feats: [...L.feats], time: L.time, since: L.since, games: L.games })); } catch (e) {}
+    } catch (e) { console.warn("lichess style unavailable", e); }
+    LC[user] = Object.assign(L, { ready: true, at: Date.now() }); return LC[user];
+  })() });
+  return LC[user].loading;
+}
+const bookFor = bot => bot.lichess ? loadLichessBook(bot.lichess) : loadLearnBook(bot.elo);
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
@@ -1508,7 +1551,7 @@ async function botTurn() {
   else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(60, clk / 40));
   const t0 = now(); let res;
   if (g.bot.learner) {   // play what people near this rating played here, if anyone has
-    const lb = await loadLearnBook(g.bot.elo).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
+    const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
     if (u) { const ld = g.tc.d ? null : learnedDelay(lb, g.moves.length, g.tc.b, clk), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
