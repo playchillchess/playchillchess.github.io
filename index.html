@@ -1223,39 +1223,68 @@ function saveCorpus(g, winner, reason) {
   const d = { by: Store.uid, m: g.moves.slice(0, 160).join(" "), w: Math.round(w), b: Math.round(b), bw: learnBand(w), bb: learnBand(b), human, online: !!g.online, res: winner || "d", at: Date.now() };
   FB.setDoc(FB.doc(FB.db, "corpus", id), d).catch(e => console.warn("corpus save skipped", e && e.code));
 }
+// A bot rated ~1200 reads EVERY saved ChillChess game where a side was rated near 1200 (people and bots), and learns:
+//  - moves: every position those players reached in the whole game (opening, middlegame, endgame, by board position,
+//    so transpositions count), with how often each move was chosen there;
+//  - playstyle: how often that level captures, gives check, castles early, brings the queen out early and trades,
+//    which picks the closest Synapse style (attacker, defender, materialist, gambiteer, positional, grinder);
+//  - everything else (tactical vision, blunder rate, time use) comes from Synapse's human model at that exact rating.
+// The book is rebuilt every 10 minutes, so new games feed in while people play.
+const posKey = fen => fen.split(" ").slice(0, 4).join(" ");
+const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 10, queen out by move 5, pawn moves
+  blaze: { cap: .22, chk: .09, castle: .55, queen: .35, pawn: .30 }, fortress: { cap: .18, chk: .03, castle: .95, queen: .10, pawn: .36 },
+  hoarder: { cap: .30, chk: .04, castle: .60, queen: .30, pawn: .30 }, gambit: { cap: .20, chk: .07, castle: .55, queen: .25, pawn: .40 },
+  architect: { cap: .17, chk: .04, castle: .85, queen: .12, pawn: .38 }, grinder: { cap: .25, chk: .04, castle: .80, queen: .15, pawn: .33 },
+  synapse: { cap: .20, chk: .05, castle: .75, queen: .18, pawn: .34 } };
 async function loadLearnBook(elo) {
-  const key = learnBand(elo); if (LEARN.book[key]) return LEARN.book[key]; if (LEARN.loading[key]) return LEARN.loading[key];
+  const key = learnBand(elo), have = LEARN.book[key];
+  if (have && Date.now() - have.at < 600000) return have; if (LEARN.loading[key]) return LEARN.loading[key];
   LEARN.loading[key] = (async () => {
-    const book = new Map(); let games = 0;
+    const book = new Map(); let games = 0; const st = { moves: 0, cap: 0, chk: 0, sides: 0, castle: 0, queen: 0, pawn: 0 };
     if (Store.mode === "cloud") {
-      for (const width of [2, 4]) {                                // ±200 first, widen to ±400 if there's little data
+      for (const width of [2, 4]) {                                // ±200 first, widen to ±400 if there are under 20 games
         const lo = key - width, hi = key + width, docs = [];
         try {
-          for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", lo), FB.where(f, "<=", hi), FB.limit(400))); s.docs.forEach(x => docs.push(x.data())); }
+          for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", lo), FB.where(f, "<=", hi), FB.limit(5000))); s.docs.forEach(x => docs.push(x.data())); }
         } catch (e) { console.warn("learning book unavailable", e && e.code); }
-        const seen = new Set();
+        const seen = new Set(); book.clear(); games = 0; for (const k in st) st[k] = 0;
         for (const d of docs) {
           if (!d || typeof d.m !== "string" || seen.has(d.m)) continue; seen.add(d.m);
-          const mv = d.m.split(" "), okW = Math.abs(learnBand(d.w) - key) <= width && /w/.test(d.human || "wb"), okB = Math.abs(learnBand(d.b) - key) <= width && /b/.test(d.human || "wb");
-          games++;
-          for (let i = 0; i < Math.min(mv.length, 60); i++) {
-            if (!(i % 2 === 0 ? okW : okB)) continue;
-            const k = mv.slice(0, i).join(" "); let e = book.get(k); if (!e) { e = new Map(); book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
+          const mv = d.m.split(" "), ok = { w: Math.abs(learnBand(d.w) - key) <= width, b: Math.abs(learnBand(d.b) - key) <= width };
+          games++; R.loadGame(START, []); const castled = { w: false, b: false }, qOut = { w: false, b: false };
+          for (let i = 0; i < mv.length; i++) {
+            const side = i % 2 ? "b" : "w", m = R.parseUci(mv[i]); if (!m) break;
+            if (ok[side]) {
+              const k = posKey(R.getFen()); let e = book.get(k); if (!e) { e = new Map(); book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
+              const pc = R.pieceAt(R.mFrom(m)) & 7, cap = !!R.pieceAt(R.mTo(m));
+              st.moves++; if (cap) st.cap++; if (pc === 1) st.pawn++;
+              if (pc === 6 && Math.abs((R.mTo(m) & 7) - (R.mFrom(m) & 7)) === 2 && i < 20) castled[side] = true;
+              if (pc === 5 && i < 10) qOut[side] = true;
+            }
+            R.makeMove(m); if (ok[side] && R.inCheck()) st.chk++;
           }
+          for (const sd of ["w", "b"]) if (ok[sd]) { st.sides++; if (castled[sd]) st.castle++; if (qOut[sd]) st.queen++; }
         }
         if (games >= 20) break;
       }
     }
-    LEARN.book[key] = { book, games }; delete LEARN.loading[key]; return LEARN.book[key];
+    let style = "synapse";
+    if (st.moves >= 200 && st.sides >= 10) {
+      const prof = { cap: st.cap / st.moves, chk: st.chk / st.moves, castle: st.castle / st.sides, queen: st.queen / st.sides, pawn: st.pawn / st.moves };
+      let best = 1e9; for (const [nm, p] of Object.entries(STYLE_PROFILES)) { const d = ((prof.cap - p.cap) / .05) ** 2 + ((prof.chk - p.chk) / .02) ** 2 + ((prof.castle - p.castle) / .15) ** 2 + ((prof.queen - p.queen) / .1) ** 2 + ((prof.pawn - p.pawn) / .05) ** 2; if (d < best) { best = d; style = nm; } }
+      LEARN.profile = Object.assign(LEARN.profile || {}, { [key]: prof });
+    }
+    LEARN.book[key] = { book, games, style, at: Date.now() }; delete LEARN.loading[key]; return LEARN.book[key];
   })();
   return LEARN.loading[key];
 }
 function learnedMove(g, lb) {
-  if (!lb || !lb.book) return null; const e = lb.book.get(g.moves.join(" ")); if (!e) return null;
+  if (!lb || !lb.book) return null; R.loadGame(g.start, g.moves); const e = lb.book.get(posKey(R.getFen())); if (!e) return null;
   let total = 0; for (const v of e.values()) total += v;
   if (Math.random() > Math.min(0.92, total / (total + 1))) return null;  // a single example isn't always copied
-  let r = Math.random() * total; R.loadGame(g.start, g.moves);
-  for (const [u, c] of e) { r -= c; if (r <= 0) { const m = R.parseUci(u); return m && R.legalMoves().some(x => R.moveUci(x) === u) ? u : null; } }
+  const legal = new Set(R.legalMoves().map(x => R.moveUci(x)));
+  let r = Math.random() * total;
+  for (const [u, c] of e) { r -= c; if (r <= 0) return legal.has(u) ? u : null; }
   return null;
 }
 // Learning bots' own ratings, shared by everyone in botstats/{botId}. They start at their listed Elo and move with
@@ -1391,6 +1420,7 @@ async function botTurn() {
   const t0 = now(); let res;
   if (g.bot.learner) {   // play what people near this rating played here, if anyone has
     const lb = await loadLearnBook(g.bot.elo).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
+    if (lb && lb.style) { g.bot.style = lb.style; msg.style = lb.style; }   // play in the style that level actually plays
     const u = learnedMove(g, lb);
     if (u) { const wait = humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
