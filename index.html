@@ -294,6 +294,11 @@ const BOTS = [
   { id: "jester", name: "Jester", elo: 1800, style: "gambit", tag: "Gambiteer", col: "#f5d36f", blurb: "Offers pawns early, then plays for checks and threats." },
   { id: "atlas", name: "Atlas", elo: 2000, style: "architect", tag: "Positional", col: "#c9b8f0", blurb: "Centre, development, good squares. A slow squeeze." },
   { id: "mill", name: "Mill", elo: 2200, style: "grinder", tag: "Endgame grinder", col: "#8fdcc9", blurb: "Trades pieces off and grinds you down in the endgame." },
+  { id: "lr_nia", name: "Nia", elo: 600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0b3c8", blurb: "Learns from ChillChess games played around 600. Copies how those players really move." },
+  { id: "lr_theo", name: "Theo", elo: 900, style: "synapse", learner: true, tag: "Learning bot", col: "#b3d4f0", blurb: "Learns from ChillChess games played around 900." },
+  { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
+  { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
+  { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -625,7 +630,7 @@ document.addEventListener("keydown", e => {
 });
 
 // ================= play: setup panel =================
-function selBot() { const b = botOf(S.setup.bot); const e = S.setup.botElo[b.id]; if (b.id === "synapse" && e >= 100 && e <= 3300) b.elo = e; return b; }
+function selBot() { const b = botOf(S.setup.bot); const e = S.setup.botElo[b.id]; if (b.id === "synapse" && e >= 100 && e <= 3300) b.elo = e; if (b.learner) b.elo = learnerElo(b); return b; }
 function saveSetup() { try { localStorage.setItem("cc.setup.v1", JSON.stringify(S.setup)); } catch (e) {} }
 function previewHtml() {
   if (S.setup.mode !== "bots") return onlinePreview();
@@ -649,7 +654,7 @@ function renderSetup() {
   side.innerHTML = `<div class="sh"><div class="tabs" style="margin-bottom:10px"><button class="${online ? "on" : ""}" data-mode="online">Play online</button><button class="${online ? "" : "on"}" data-mode="bots">Play bots</button></div><p>${online ? onlineNote() : engOk ? "Bot games are casual: they never change your rating." : "Loading the Synapse engine…"}</p></div><div class="sb">
     <div>${cats.map(c => `<div class="tcrow"><div class="lab">${ICON[c]}${CAT_NAME[c]}</div><div class="tcs">${TCS[c].map(tcBtn).join("")}</div></div>`).join("")}
       <div class="lab">Custom</div><div class="custom"><input id="cMin" type="number" min="0.25" max="180" step="0.25" value="${st.tc.d ? 5 : st.tc.b / 60}" aria-label="Minutes"> min + <input id="cInc" type="number" min="0" max="180" value="${st.tc.d ? 0 : st.tc.i}" aria-label="Increment seconds"> sec <button class="btn" id="cSet">Use</button></div></div>
-    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div><div><div class="lab">Live games</div><div id="livelist">${liveGamesHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
+    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div><div><div class="lab">Live games</div><div id="livelist">${liveGamesHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.learner ? learnerElo(b) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
     <div><div class="lab">I play as</div><div class="seg">${[["w", "White"], ["r", "Random"], ["b", "Black"]].map(([k, l]) => `<button class="${st.color === k ? "on" : ""}" data-col="${k}">${l}</button>`).join("")}</div></div>
     <button class="btn big" id="playBtn" ${engOk && S.playerLoaded ? "" : "disabled"}>Play ${tcLabel(st.tc)} · casual</button>
   </div>`}`;
@@ -697,8 +702,10 @@ function onlineNote() {
 }
 function onlinePreview() { if (Store.mode !== "cloud") return `<button class="btn" id="signInInline" style="width:100%">Sign in or create an account</button>`; if (!S.player) return "Your rating appears once your account loads."; const placement = S.player.placement; if (placement && !placement.complete) return `Rating placement · ${placement.games || 0}/${PLACEMENT_MATCHES} games complete. Play three Synapse matches before entering the rated queue.`; const c = S.setup.cat, q = others().filter(x => x.st === "queue" && x.q && x.q.tc === tcKey(S.setup.tc)).length; return `${CAT_NAME[c]} ${fmtR(S.player.ratings[c])} · ${q} waiting for ${tcLabel(S.setup.tc)}`; }
 function onlineListHtml() {
-  const list = others(); if (!list.length) return `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
-  return list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}${c.st === "game" && c.matchId && !(G && !G.over) ? ` <button class="tag" data-watch="${esc(c.matchId)}" style="cursor:pointer;background:none">Watch</button>` : ""}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
+  const list = others();
+  const botRows = Store.mode === "cloud" ? BOTS.filter(b => b.learner).map(b => `<div class="bot" style="cursor:default"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${esc(b.name)}</b> <span class="tag">Bot</span><small>Looking for a game · learns from ChillChess games</small></div><span class="elo">${learnerElo(b)}</span></div>`).join("") : "";
+  if (!list.length) return botRows || `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
+  return botRows + list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}${c.st === "game" && c.matchId && !(G && !G.over) ? ` <button class="tag" data-watch="${esc(c.matchId)}" style="cursor:pointer;background:none">Watch</button>` : ""}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
 // Placement opponents are set straight to the player's current estimate (no step limit), to the exact unit.
 function placementOpponentElo(placement) {
@@ -727,7 +734,7 @@ function joinQueue() {
   if (!ON.ready) { toast("The online queue is not connected yet."); return; }
   const tc = S.setup.tc, cat = catOf(tc), rt = S.player.ratings[cat];
   setPres({ st: "queue", matchId: null, q: { tc: tcKey(tc), b: tc.b, i: tc.i, cat, r: Math.round(rt.r), rd: Math.round(inactiveRd(rt, Date.now())), since: Date.now() } });
-  go("play"); renderQueue(); clearInterval(ON.qTimer); ON.qTimer = setInterval(() => { if (ON.mine.st !== "queue") { clearInterval(ON.qTimer); return; } renderQueueInfo(); tryMatch(); }, 1000);
+  go("play"); renderQueue(); clearInterval(ON.qTimer); ON.qTimer = setInterval(() => { if (ON.mine.st !== "queue") { clearInterval(ON.qTimer); return; } renderQueueInfo(); if (!queueBotFallback()) tryMatch(); }, 1000);
   tryMatch();
 }
 function leaveQueue() { clearInterval(ON.qTimer); setPres({ st: "idle", q: null }); renderSetup(); }
@@ -769,7 +776,7 @@ function startOnline(id, m, initiator) {
   const bot = { id: "human", name: String(m.names[opp] || "Player").slice(0, 20), elo: Math.round(+oppR.r || 1200), col: "#9fd3f5", tag: "Online", style: "synapse" };
   if (m.challenger) bot.tag = "Friend game";
   newGame({ bot, tc: m.tc, me: myColor, rated: m.challenger ? !(m.casual || m.ev) : true, online: true });
-  Object.assign(G, { assist: !!m.challenger, assistOn: true, showEv: !!m.challenger, showAn: !!m.challenger, showElo: !!m.elo, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
+  Object.assign(G, { matchRatings: { w: +((m.ratings || {})[m.white] || {}).r || 0, b: +((m.ratings || {})[m.black] || {}).r || 0 }, assist: !!m.challenger, assistOn: true, showEv: !!m.challenger, showAn: !!m.challenger, showElo: !!m.elo, gid: id, oppUid: opp, oppR: +oppR.r || 1200, oppRd: Math.max(45, Math.min(350, +oppR.rd || 200)), initiator, confirmed: !initiator, myDraw: -1, oppDraw: -1, oppHb: null, oppHbSeen: Date.now() });
   if (ON.mUnsub) ON.mUnsub();
   ON.mUnsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => { if (s.exists()) syncOnline(s.data()); }, e => console.error(e));
   clearInterval(ON.hbTimer); ON.hbTimer = setInterval(() => { if (!G || !G.online || G.over || G.gid !== id) { clearInterval(ON.hbTimer); return; } FB.updateDoc(FB.doc(FB.db, "matches", id), { ["hb." + me]: Date.now() }).catch(() => {}); checkGone(); }, 10000);
@@ -820,7 +827,7 @@ function initRoom() {
   FB.onSnapshot(FB.query(FB.collection(FB.db, "matches"), FB.where("players", "array-contains", Store.uid)), s => onMatchesForMe(s.docs.map(d => Object.assign({ id: d.id }, d.data()))), e => console.error(e));
   ON.ready = true; setPres({ st: "idle" });
   document.addEventListener("visibilitychange", () => setPres({}));
-  initFriends();
+  initFriends(); initBotStats();
   setInterval(() => { if (ON.ready) setPres({}); }, 20000);
   addEventListener("pagehide", () => { try { FB.setDoc(FB.doc(FB.db, "lobby", Store.uid), { uid: Store.uid, st: "idle", at: 0 }); } catch (e) {} });
   if (S.route === "play" && !G) renderSetup();
@@ -906,7 +913,7 @@ function sendChallenge(uid, o) {
   if (!S.player) { toast("Sign in to challenge friends."); return; }
   if (G && !G.over) { toast("Finish your current game first."); return; }
   const f = frWith(uid); if (!f || f.status !== "accepted") { toast("You can only challenge accepted friends."); return; }
-  const tc = o.tc || (S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc), cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
+  const tc = o.tc || (S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc), cat = catOf(tc), me = Store.uid, mine = (S.player.ratings && S.player.ratings[cat]) || newRating(1500);
   const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
   const m = { players: [me, uid], white: meW ? me : uid, black: meW ? uid : me, challenger: me, challenged: uid, tc: { b: tc.b, i: tc.i }, cat, names: { [me]: S.player.handle, [uid]: (f.names && f.names[uid]) || "Player" }, ratings: { [me]: { r: Math.round(mine.r), rd: Math.round(inactiveRd(mine, Date.now())) }, [uid]: { r: Math.round(+tr.r || 1500), rd: Math.round(+tr.rd || 350) } }, moves: [], clk: { w: per, b: per }, status: "challenge", assist, ev: !!o.ev, an: !!o.an, elo: !!o.elo, casual: !o.rated, accepted: false, res: null, draw: {}, hb: {}, created: Date.now() };
@@ -1195,6 +1202,95 @@ function sendChat(text) {
   const mid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   FB.setDoc(FB.doc(FB.db, "matches", id, "chat", mid), { from: Store.uid, name: String(name).slice(0, 20), text, at: Date.now(), spec }).catch(e => { console.error(e); toast(e && e.code === "permission-denied" ? "Chat needs the updated database rules." : "Message didn't send."); });
 }
+// ================= learning bots =================
+// Every finished game on ChillChess (bot or online, with at least 8 plies) goes into a shared "corpus".
+// The five learning bots build an opening-to-middlegame move book only from moves played by people near
+// their own rating, and play those moves with the same frequencies. Where nobody near their level has been
+// in the position, they fall back to Synapse's human model at their Elo. They learn more as more games are played.
+const LEARN = { book: {}, loading: {} };
+const learnBand = e => Math.round((+e || 1500) / 100);
+function corpusElos(g) {
+  const mine = g.placement ? (S.player && S.player.placement && S.player.placement.rating ? S.player.placement.rating.r : 1500) : ((S.player && S.player.ratings && S.player.ratings[g.cat]) || { r: 1500 }).r;
+  return { w: g.me === "w" ? mine : g.bot.elo, b: g.me === "w" ? g.bot.elo : mine, human: "wb" };   // bots learn from people and other bots alike
+}
+function saveCorpus(g, winner, reason) {
+  if (Store.mode !== "cloud" || !Store.uid || !g || g.moves.length < 8 || reason === "aborted") return;
+  if ((g.start || START) !== START) return;                       // only normal starting position
+  let w, b, human;
+  if (g.online) { if (g.me !== "w") return; const rt = g.matchRatings || {}; w = rt.w; b = rt.b; human = "wb"; if (!w || !b) return; }
+  else { const e = corpusElos(g); w = e.w; b = e.b; human = e.human; }
+  const id = (g.online ? "o" : "b") + "_" + String(g.gid || g.id).replace(/[^\w-]/g, "").slice(0, 40);
+  const d = { by: Store.uid, m: g.moves.slice(0, 160).join(" "), w: Math.round(w), b: Math.round(b), bw: learnBand(w), bb: learnBand(b), human, online: !!g.online, res: winner || "d", at: Date.now() };
+  FB.setDoc(FB.doc(FB.db, "corpus", id), d).catch(e => console.warn("corpus save skipped", e && e.code));
+}
+async function loadLearnBook(elo) {
+  const key = learnBand(elo); if (LEARN.book[key]) return LEARN.book[key]; if (LEARN.loading[key]) return LEARN.loading[key];
+  LEARN.loading[key] = (async () => {
+    const book = new Map(); let games = 0;
+    if (Store.mode === "cloud") {
+      for (const width of [2, 4]) {                                // ±200 first, widen to ±400 if there's little data
+        const lo = key - width, hi = key + width, docs = [];
+        try {
+          for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", lo), FB.where(f, "<=", hi), FB.limit(400))); s.docs.forEach(x => docs.push(x.data())); }
+        } catch (e) { console.warn("learning book unavailable", e && e.code); }
+        const seen = new Set();
+        for (const d of docs) {
+          if (!d || typeof d.m !== "string" || seen.has(d.m)) continue; seen.add(d.m);
+          const mv = d.m.split(" "), okW = Math.abs(learnBand(d.w) - key) <= width && /w/.test(d.human || "wb"), okB = Math.abs(learnBand(d.b) - key) <= width && /b/.test(d.human || "wb");
+          games++;
+          for (let i = 0; i < Math.min(mv.length, 60); i++) {
+            if (!(i % 2 === 0 ? okW : okB)) continue;
+            const k = mv.slice(0, i).join(" "); let e = book.get(k); if (!e) { e = new Map(); book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
+          }
+        }
+        if (games >= 20) break;
+      }
+    }
+    LEARN.book[key] = { book, games }; delete LEARN.loading[key]; return LEARN.book[key];
+  })();
+  return LEARN.loading[key];
+}
+function learnedMove(g, lb) {
+  if (!lb || !lb.book) return null; const e = lb.book.get(g.moves.join(" ")); if (!e) return null;
+  let total = 0; for (const v of e.values()) total += v;
+  if (Math.random() > Math.min(0.92, total / (total + 1))) return null;  // a single example isn't always copied
+  let r = Math.random() * total; R.loadGame(g.start, g.moves);
+  for (const [u, c] of e) { r -= c; if (r <= 0) { const m = R.parseUci(u); return m && R.legalMoves().some(x => R.moveUci(x) === u) ? u : null; } }
+  return null;
+}
+// Learning bots' own ratings, shared by everyone in botstats/{botId}. They start at their listed Elo and move with
+// every rated game they play in the online queue (Glicko-2, like a person). Whatever rating they hold is also the
+// band they learn from, so as a bot climbs it starts copying stronger players' (and bots') moves.
+const LBS = {};
+function learnerElo(b) { const s = LBS[b.id]; return s && s.r ? Math.round(s.r) : b.elo; }
+function initBotStats() {
+  if (Store.mode !== "cloud") return;
+  FB.onSnapshot(FB.collection(FB.db, "botstats"), s => { s.docs.forEach(d => { LBS[d.id] = d.data(); }); if (S.route === "play" && !G && S.setup.mode === "bots") renderSetup(); }, e => console.warn("botstats", e && e.code));
+}
+function updateBotStats(g, score) {
+  if (Store.mode !== "cloud" || !g.bot.learner || !g.rated || !S.player) return;
+  const id = g.bot.id, cur = LBS[id] && LBS[id].r ? LBS[id] : Object.assign(newRating(g.bot.elo), { n: 0 }), me = S.player.ratings[g.cat] || newRating(1500);
+  const nr = glicko(Object.assign({ vol: 0.06 }, cur), { r: me.r, rd: Math.max(45, me.rd || 200) }, 1 - score, Date.now());
+  const r = Math.max(100, Math.min(3300, cur.r + Math.max(-60, Math.min(60, nr.r - cur.r))));
+  const k = score === 1 ? "l" : score === 0 ? "w" : "d";
+  const d = { r: Math.round(r), rd: Math.round(nr.rd), vol: nr.vol, n: (cur.n || 0) + 1, w: (cur.w || 0) + (k === "w"), d: (cur.d || 0) + (k === "d"), l: (cur.l || 0) + (k === "l"), last: Date.now(), base: g.bot.elo };
+  LBS[id] = d; FB.setDoc(FB.doc(FB.db, "botstats", id), d).catch(e => console.warn("botstats save skipped", e && e.code));
+}
+// Nobody near your rating in the queue after 25 s → a learning bot near your rating takes the game (rated, labelled as a bot).
+function queueBotFallback() {
+  // The 5 learning bots sit in every queue like players. A real person in range always comes first; a bot is
+  // matched once your widening rating range reaches it (and never in the first 8 s, so people get a chance).
+  if (ON.mine.st !== "queue" || !ON.mine.q || (G && !G.over) || Date.now() - ON.mine.q.since < 8000) return false;
+  const q = ON.mine.q, w = qWindow(q.since), bots = BOTS.filter(b => b.learner);
+  if (others().some(c => c.st === "queue" && c.q && c.q.tc === q.tc && Math.abs(c.q.r - q.r) <= w)) return false;
+  const pick = bots.map(b => ({ b, e: learnerElo(b) })).filter(x => Math.abs(x.e - q.r) <= w).sort((x, y) => Math.abs(x.e - q.r) - Math.abs(y.e - q.r))[0]; if (!pick) return false;
+  clearInterval(ON.qTimer);
+  const bot = Object.assign({}, pick.b, { elo: pick.e, name: pick.b.name + " (bot)" }), tc = { b: q.b, i: q.i };
+  setPres({ st: "game", q: null, matchId: null });
+  toast(`Matched with ${pick.b.name} (bot), a learning bot rated ${pick.e}. Rated game.`, 6000);
+  newGame({ bot, tc, me: Math.random() < .5 ? "w" : "b", rated: true });
+  return true;
+}
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
@@ -1293,6 +1389,11 @@ async function botTurn() {
   if (g.bot.elo >= 3300) { if (g.tc.d) msg.time = 2500; else if (!g.started) msg.time = 250; else msg.clock = { my: clk, opp, inc: g.tc.i * 1000, overhead: 120 }; msg.contempt = g.bot.style && g.bot.style !== "synapse" ? 0 : 10; }
   else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(60, clk / 40));
   const t0 = now(); let res;
+  if (g.bot.learner) {   // play what people near this rating played here, if anyone has
+    const lb = await loadLearnBook(g.bot.elo).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
+    const u = learnedMove(g, lb);
+    if (u) { const wait = humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
+  }
   try { res = await Eng.call(msg); } catch (e) { console.error(e); toast("The engine hit a problem; retrying."); await sleep(500); if (G === g && g.token === tok) botTurn(); return; }
   if (G !== g || g.over || g.token !== tok) return;
   const wait = humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; }
@@ -1504,6 +1605,7 @@ async function endGame(winner, reason) {
   g.over = { winner, reason }; BS.sel = -1;
   if (g.online) { if (reason === "aborted") g.res = { winner: null, reason }; else g.res = { winner, reason }; pubGame(); setPres({ st: "idle", matchId: null, q: null }); }
   sfx("end"); renderBoard(); updateStatus(); renderGameCtl();
+  try { saveCorpus(g, winner, reason); if (reason !== "aborted") updateBotStats(g, winner === null ? .5 : winner === g.me ? 1 : 0); } catch (e) { console.warn(e); }
   if (reason === "aborted") { Store.clearActive().catch(() => {}); showOver(g, null); return; }
   const score = winner === null ? .5 : winner === g.me ? 1 : 0, at = Date.now();
   const rec = { kind: "game", schema: SCHEMA, id: g.id, start: g.start, moves: g.moves.slice(), sans: g.sans.slice(), tc: g.tc, cat: g.cat, rated: g.rated, bot: { id: g.bot.id, name: g.bot.name, elo: g.bot.elo, style: g.bot.style || "synapse" }, me: g.me, result: winner === "w" ? "1-0" : winner === "b" ? "0-1" : "1/2-1/2", score, reason, created: g.created, ended: at, durationMs: at - g.created, clocks: { w: Math.round(g.clock.w), b: Math.round(g.clock.b) } };
