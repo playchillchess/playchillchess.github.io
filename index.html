@@ -169,7 +169,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 textarea.fen,input.fen{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font:13px/1.4 "JetBrains Mono",monospace}
 .pzmsg b{display:block;font-size:17px;margin-bottom:2px}
 .sq{position:relative}.sqb{position:absolute;top:-6%;right:-6%;width:38%;height:38%;border-radius:50%;color:#fff;font:800 clamp(9px,1.6vw,15px)/1 Inter,sans-serif;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 5px rgba(0,0,0,.4);z-index:3;pointer-events:none}
-.chatlog{max-height:170px;min-height:60px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px;background:var(--bg)}.cm{margin:2px 0;overflow-wrap:anywhere}.cm.me b{color:var(--acc)}#chatIn{width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px;box-sizing:border-box}
+.chatlog{max-height:170px;min-height:60px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px;background:var(--bg)}.cm{margin:2px 0;overflow-wrap:anywhere}.cm.mine b{color:var(--acc)}#chatIn{width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px;box-sizing:border-box}
 .engline{font:500 13.5px/1.5 "JetBrains Mono",monospace;color:var(--muted);overflow-wrap:anywhere}
 .engline b{color:var(--ink);font-size:16px;margin-right:6px}
 </style>
@@ -1179,7 +1179,7 @@ function chatKey() { if (S.route === "watch" && SP.id) return "m:" + SP.id; if (
 function chatHtml() { return `<div class="chat"><div class="lab">Chat</div><div class="chatlog" id="chatLog"></div><input id="chatIn" type="text" maxlength="200" placeholder="${Store.mode === "cloud" || (G && !G.online && S.route === "play") ? "Say something… (Enter to send)" : "Sign in to chat"}" autocomplete="off"></div>`; }
 function renderChat() {
   const el = $("#chatLog"); if (!el) return; const me = Store.uid;
-  el.innerHTML = CH.msgs.length ? CH.msgs.map(m => `<div class="cm${m.from === me ? " me" : ""}"><b>${esc(m.name || "Player")}${m.spec ? " 👁" : ""}</b> ${esc(m.text)}</div>`).join("") : `<div class="empty" style="padding:6px">No messages yet.</div>`;
+  el.innerHTML = CH.msgs.length ? CH.msgs.map(m => `<div class="cm${m.from === me ? " mine" : ""}"><b>${esc(m.name || "Player")}${m.spec ? " 👁" : ""}</b> ${esc(m.text)}</div>`).join("") : `<div class="empty" style="padding:6px">No messages yet.</div>`;
   el.scrollTop = el.scrollHeight;
 }
 function bindChat() {
