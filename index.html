@@ -1650,42 +1650,49 @@ function jimMove(g, lb, eloIn) {
 // games Jim plays after it was trained (checked once a day), so it keeps up with how he plays now.
 const JN = { ready: null };
 function jnEncode(ply) {   // same encoding as the training script: board from the mover's side, castling, "this is Jim", move number
-  const v = new Float32Array(774), stm = R.side() === 0 || R.side() === "w" ? 0 : 1, act = [];
+  const v = new Float32Array(902), stm = R.side() === 0 || R.side() === "w" ? 0 : 1, act = [];
   for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (!p) continue;
     const black = !!(p & 8), own = black === !!stm, s = (stm ? 7 - r : r) * 8 + f, k = ((p & 7) - 1 + (own ? 0 : 6)) * 64 + s; v[k] = 1; act.push(k); }
   const cr = (R.getFen().split(" ")[2] || "-"), us = stm ? ["k", "q"] : ["K", "Q"], th = stm ? ["K", "Q"] : ["k", "q"];
   [us[0], us[1], th[0], th[1]].forEach((c, i) => { if (cr.includes(c)) { v[768 + i] = 1; act.push(768 + i); } });
   v[772] = 1; act.push(772); v[773] = Math.min(ply, 100) / 100; act.push(773);
+  // attack maps: which squares Jim's side (774+) and the opponent (838+) attack, from the mover's view (pins ignored)
+  const bd = new Map(); for (let k = 0; k < 768; k++) if (v[k]) { const p = Math.floor(k / 64); bd.set(k % 64, [p % 6 + 1, p < 6]); }
+  const mark = (o, rr, ff) => { if (rr >= 0 && rr < 8 && ff >= 0 && ff < 8) { const i = 774 + o + rr * 8 + ff; if (!v[i]) { v[i] = 1; act.push(i); } } };
+  const NK = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]], KD = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  for (const [s, [ty, own]] of bd) { const r = s >> 3, f = s & 7, o = own ? 0 : 64, fw = own ? 1 : -1;
+    if (ty === 1) { mark(o, r + fw, f - 1); mark(o, r + fw, f + 1); }
+    else if (ty === 2) for (const [dr, df] of NK) mark(o, r + dr, f + df);
+    else if (ty === 6) for (const [dr, df] of KD) mark(o, r + dr, f + df);
+    else { const ds = (ty === 4 || ty === 5 ? KD.slice(0, 4) : []).concat(ty === 3 || ty === 5 ? KD.slice(4) : []);
+      for (const [dr, df] of ds) { let rr = r + dr, ff = f + df; while (rr >= 0 && rr < 8 && ff >= 0 && ff < 8) { mark(o, rr, ff); if (bd.has(rr * 8 + ff)) break; rr += dr; ff += df; } } } }
   return { v, act, stm };
 }
 function jnForward(W, x) {   // returns hidden layers + logits
-  const H = W.H, h1 = new Float32Array(H), h2 = new Float32Array(H), out = new Float32Array(4096);
-  for (let j = 0; j < H; j++) h1[j] = W.b1[j];
-  for (const k of x.act) { const xv = x.v[k], o = k * H; for (let j = 0; j < H; j++) h1[j] += W.w1[o + j] * xv; }
-  for (let j = 0; j < H; j++) if (h1[j] < 0) h1[j] = 0;
-  for (let j = 0; j < H; j++) h2[j] = W.b2[j];
-  for (let i = 0; i < H; i++) { const a = h1[i]; if (!a) continue; const o = i * H; for (let j = 0; j < H; j++) h2[j] += W.w2[o + j] * a; }
-  for (let j = 0; j < H; j++) if (h2[j] < 0) h2[j] = 0;
-  out.set(W.b3);
-  for (let i = 0; i < H; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; for (let j = 0; j < 4096; j++) out[j] += W.w3[o + j] * a; }
+  const A = W.H1, B = W.H2, h1 = new Float32Array(A), h2 = new Float32Array(B), out = new Float32Array(4096);
+  h1.set(W.b1); for (const k of x.act) { const xv = x.v[k], o = k * A; for (let j = 0; j < A; j++) h1[j] += W.w1[o + j] * xv; }
+  for (let j = 0; j < A; j++) if (h1[j] < 0) h1[j] = 0;
+  h2.set(W.b2); for (let i = 0; i < A; i++) { const a = h1[i]; if (!a) continue; const o = i * B; for (let j = 0; j < B; j++) h2[j] += W.w2[o + j] * a; }
+  for (let j = 0; j < B; j++) if (h2[j] < 0) h2[j] = 0;
+  out.set(W.b3); for (let i = 0; i < B; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; for (let j = 0; j < 4096; j++) out[j] += W.w3[o + j] * a; }
   return { h1, h2, out };
 }
 const jnIdx = (m, stm) => { const sq = q => (stm ? 7 - (q >> 4) : (q >> 4)) * 8 + (q & 7); return sq(R.mFrom(m)) * 64 + sq(R.mTo(m)); };
 function jnTrainStep(W, x, target, lr) {   // one SGD step on one of Jim's real moves (cross-entropy on the from-to output)
-  const { h1, h2, out } = jnForward(W, x), H = W.H; let mx = -1e9; for (const v of out) if (v > mx) mx = v;
+  const { h1, h2, out } = jnForward(W, x), A = W.H1, B = W.H2; let mx = -1e9; for (const v of out) if (v > mx) mx = v;
   let s = 0; const p = new Float32Array(4096); for (let j = 0; j < 4096; j++) { p[j] = Math.exp(out[j] - mx); s += p[j]; }
-  for (let j = 0; j < 4096; j++) p[j] /= s; p[target] -= 1;   // dL/dout
-  const g2 = new Float32Array(H);
-  for (let i = 0; i < H; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; let g = 0; for (let j = 0; j < 4096; j++) { g += W.w3[o + j] * p[j]; W.w3[o + j] -= lr * a * p[j]; } g2[i] = g; }
+  for (let j = 0; j < 4096; j++) p[j] /= s; p[target] -= 1;
+  const g2 = new Float32Array(B);
+  for (let i = 0; i < B; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; let g = 0; for (let j = 0; j < 4096; j++) { g += W.w3[o + j] * p[j]; W.w3[o + j] -= lr * a * p[j]; } g2[i] = g; }
   for (let j = 0; j < 4096; j++) W.b3[j] -= lr * p[j];
-  const g1 = new Float32Array(H);
-  for (let i = 0; i < H; i++) { const a = h1[i]; const o = i * H; let g = 0; for (let j = 0; j < H; j++) { if (!h2[j]) continue; g += W.w2[o + j] * g2[j]; if (a) W.w2[o + j] -= lr * a * g2[j]; } g1[i] = h1[i] ? g : 0; }
-  for (let j = 0; j < H; j++) if (h2[j]) W.b2[j] -= lr * g2[j];
-  for (const k of x.act) { const xv = x.v[k], o = k * H; for (let j = 0; j < H; j++) if (g1[j]) W.w1[o + j] -= lr * xv * g1[j]; }
-  for (let j = 0; j < H; j++) W.b1[j] -= lr * g1[j];
+  const g1 = new Float32Array(A);
+  for (let i = 0; i < A; i++) { const a = h1[i], o = i * B; let g = 0; for (let j = 0; j < B; j++) { if (!h2[j]) continue; g += W.w2[o + j] * g2[j]; if (a) W.w2[o + j] -= lr * a * g2[j]; } g1[i] = h1[i] ? g : 0; }
+  for (let j = 0; j < B; j++) if (h2[j]) W.b2[j] -= lr * g2[j];
+  for (const k of x.act) { const xv = x.v[k], o = k * A; for (let j = 0; j < A; j++) if (g1[j]) W.w1[o + j] -= lr * xv * g1[j]; }
+  for (let j = 0; j < A; j++) W.b1[j] -= lr * g1[j];
 }
 const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 1); q.onupgradeneeded = () => q.result.createObjectStore("w"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H: W.H, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
+async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H1: W.H1, H2: W.H2, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
 async function jnLoad() {
   if (JN.ready) return JN.ready;
   JN.ready = (async () => {
@@ -1698,8 +1705,8 @@ async function jnLoad() {
       const q = new Int8Array(buf.buffer, off, rows * cols); off += rows * cols;
       const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
       const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
-    const H = meta.H, [w1, b1] = layer(774, H), [w2, b2] = layer(H, H), [w3, b3] = layer(H, 4096);
-    JN.W = { H, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
+    const H1 = meta.H1, H2 = meta.H2, [w1, b1] = layer(902, H1), [w2, b2] = layer(H1, H2), [w3, b3] = layer(H2, 4096);
+    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
@@ -1720,7 +1727,7 @@ async function jnSelfTrain() {
   if (JN.training || Store.mode !== "cloud") return; JN.training = true;
   try {
     let sh = await jnShared(), list = (sh && sh.games) || [];
-    const last = list.length ? list[list.length - 1].ts : JN.meta.last_ts;
+    const ext = list.filter(x => !x.cc), last = ext.length ? Math.max(...ext.map(x => x.ts)) : JN.meta.last_ts;
     if (Date.now() - ((sh && sh.checked) || 0) > 86400000) {   // someone checks once a day for everyone
       const add = (await jnFetchNew(last)).filter(g => g.ts > last).sort((a, b) => a.ts - b.ts);
       list = list.concat(add).slice(-1500);
@@ -2096,6 +2103,12 @@ async function endGame(winner, reason) {
   sfx("end"); renderBoard(); updateStatus(); renderGameCtl();
   if (!g.online) { pubLive(g, true); setPres({ st: "idle", matchId: null }); }
   if (g.bot && g.bot.lichess && reason !== "aborted") pbRemember(g.bot, g.badKinds, winner === g.me);
+  // Games Jim plays here as "Jim - Test" count as real games: they go into the shared list every Jim network trains on.
+  if (reason !== "aborted" && S.player && /^jim\s*-\s*test$/i.test(String(S.player.handle || "").trim()) && g.moves.length >= 10 && Store.mode === "cloud") (async () => {
+    R.loadGame(g.start, []); const sans = []; for (const u of g.moves) { const m = R.parseUci(u); if (!m) break; sans.push(R.moveSan(m)); R.makeMove(m); }
+    const sh = (await jnShared()) || {}, list = (sh.games || []).concat([{ ts: Date.now(), me: g.me, m: sans.join(" "), cc: 1 }]).slice(-1500);
+    await FB.setDoc(FB.doc(FB.db, "botstats", "jimnet_sync"), { games: list, checked: sh.checked || 0 }); console.log("Saved this game for Jim - Bot to learn from");
+  })().catch(e => console.warn("jim game save", e && e.code));
   if (g.bot && g.bot.lichess && reason !== "aborted" && !g.rated) { try { const k = "cc.pbplays." + g.bot.id; localStorage.setItem(k, String(+(localStorage.getItem(k) || 0) + 1)); } catch (e) {} }
   try { saveCorpus(g, winner, reason); if (reason !== "aborted") updateBotStats(g, winner === null ? .5 : winner === g.me ? 1 : 0); } catch (e) { console.warn(e); }
   if (reason === "aborted") { Store.clearActive().catch(() => {}); showOver(g, null); return; }
