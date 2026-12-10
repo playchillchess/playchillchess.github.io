@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from all of Jim's Lichess games: the kinds of moves he picks and how he uses his clock. Never copies his moves." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from all of Jim's Lichess and Chess.com games: the kinds of moves he picks, how deep he thinks and how long he takes in each stage. Never copies his moves." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1332,7 +1332,9 @@ function learnedMove(g, lb, eloIn) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   // No copying of specific moves: the bot plays in the STYLE of its rating, i.e. it picks the kind of move that
   // players at that rating pick (how often they capture, check, castle, retreat, push, or leave pieces hanging).
-  const elo = eloIn || (g.bot && g.bot.elo) || 1200, depth = pickDepth(elo);
+  const elo = eloIn || (g.bot && g.bot.elo) || 1200, ph = g.moves.length < 20 ? 0 : g.moves.length < 60 ? 1 : 2, dh = lb && lb.depth && lb.depth[ph];
+  let depth = pickDepth(elo);
+  if (dh && dh[0] + dh[1] + dh[2] >= 30) { let r = Math.random() * (dh[0] + dh[1] + dh[2]); depth = r < dh[0] ? 1 : r < dh[0] + dh[1] ? 2 : 3; }   // think as deep as this player does at this stage
   R.loadGame(g.start, g.moves);
   const sc = rootScores(legal, depth), best = Math.max(...sc), T = Math.max(12, 230 - elo / 10);   // 600 → ±170 cp of slack, 2000 → ±30
   if (best > 90000) { const k = sc.indexOf(best); R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); }   // a mate it can see
@@ -1436,48 +1438,97 @@ function initBotGames() {
   clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost() && Object.keys(BB.games).length < 2) startBotGame(); }, 5000);
 }
 function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white === "bot:" + b.id || x.black === "bot:" + b.id) { const o = x.white === "bot:" + b.id ? x.black : x.white; return "Playing " + String((x.names || {})[o] || "a bot").replace(" (bot)", "") + " · watch in Live games"; } } return "Looking for a game"; }
-// ================= Lichess style bot =================
-// Learns ONE player's style from all their Lichess games (public API, read in the browser): which kinds of moves
-// they choose (same move-kind model as the learning bots) and how they use the clock per phase. Never copies moves.
-// Learned once, cached in this browser, then only new games are fetched.
-const LC = {};
-async function loadLichessBook(user) {
-  if (LC[user] && LC[user].ready && Date.now() - LC[user].at < 3600000) return LC[user];
-  if (LC[user] && LC[user].loading) return LC[user].loading;
-  const ck = "cc.lc." + user.toLowerCase(); let L;
-  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 1) L = { feats: new Map(c.feats), time: c.time, since: c.since, games: c.games }; } catch (e) {}
-  if (!L) L = { feats: new Map(), time: null, since: 0, games: 0 };
-  LC[user] = Object.assign(LC[user] || {}, { loading: (async () => {
-    if (!L.games) toast("Jim - Bot is learning from Lichess games… (first time only)", 6000);
-    try {
-      const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true&variant=standard${L.since ? "&since=" + (L.since + 1) : ""}`, { headers: { Accept: "application/x-ndjson" } });
-      const lines = (await r.text()).split("\n").filter(Boolean); let n = 0;
-      for (const line of lines) {
+// ================= player style bot (Jim - Bot) =================
+// Learns ONE real player from ALL their games on Lichess and Chess.com (both public APIs, read in the browser).
+// Never copies moves. It learns:
+//   - which kinds of moves they choose (same move-kind model as the learning bots);
+//   - how long they think, as a share of the clock, in the opening, middlegame and endgame (from clock times);
+//   - how deep they think in each stage: for a sample of their moves it checks how many plies ahead a move still
+//     looks fine (1, 2 or 3+). Playing at that depth reproduces both their good finds and their typical misses.
+// Learned once, saved in this browser, then only new games/months are fetched.
+const PB = {};
+function pbLearnGame(L, sans, me, clocks, base, inc) {
+  R.loadGame(START, []); L.games++; const keep = [];
+  for (let i = 0; i < sans.length; i++) {
+    const legal = R.legalMoves(), want = sans[i].replace(/[+#!?]/g, "");
+    const m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+    if ((i % 2 ? "b" : "w") === me) {
+      for (const x of legal) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (R.moveUci(x) === R.moveUci(m)) fe[0]++; L.feats.set(fk, fe); }
+      if (base > 0 && i >= 2 && clocks[i] != null && clocks[i - 2] != null) { const spent = clocks[i - 2] - clocks[i] + inc * 1000, f = spent / (base * 1000);
+        if (f > 0) { L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
+      if (i >= 8) keep.push([sans.slice(0, i), R.moveUci(m), i]);
+    }
+    R.makeMove(m);
+  }
+  return keep;
+}
+async function pbEstimateDepth(L, samples) {   // how deep the player looks, per stage of the game
+  L.depth = L.depth || [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const [pre, uci, i] of samples) {
+    R.loadGame(START, []); let ok = true; for (const sn of pre) { const want = sn.replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) { ok = false; break; } R.makeMove(m); } if (!ok) continue;
+    const legal = R.legalMoves(), k = legal.findIndex(x => R.moveUci(x) === uci); if (k < 0 || legal.length < 2) continue;
+    let deepest = 0; for (const d of [1, 2, 3]) { const sc = rootScores(legal, d), best = Math.max(...sc); if (sc[k] >= best - 50) deepest = d; }
+    L.depth[i < 20 ? 0 : i < 60 ? 1 : 2][Math.max(0, deepest - 1)]++;
+    await new Promise(r => setTimeout(r, 0));
+  }
+}
+function pbParsePgn(pgn, user) {
+  const h = {}; pgn.replace(/\[(\w+) "([^"]*)"\]/g, (_, k, v) => { h[k] = v; });
+  if (h.Variant || h.SetUp === "1" || h.FEN) return null;
+  const me = (h.White || "").toLowerCase() === user ? "w" : (h.Black || "").toLowerCase() === user ? "b" : null; if (!me) return null;
+  const tc = String(h.TimeControl || ""), base = /^\d+(\+\d+)?$/.test(tc) ? +tc.split("+")[0] : 0, inc = base ? +(tc.split("+")[1] || 0) : 0;
+  const body = pgn.replace(/^\[[^\n]*\]\s*$/gm, ""), sans = [], clocks = [];
+  body.replace(/([NBRQKa-hO][^\s{}]*)\s*(?:\{\[%clk (\d+):(\d+):([\d.]+)\]\})?/g, (_, sn, hh, mm, ss) => { sans.push(sn); clocks.push(hh != null ? ((+hh * 60 + +mm) * 60 + +ss) * 1000 : null); });
+  return { sans, me, clocks, base, inc };
+}
+async function loadPlayerBook(bot) {
+  const id = bot.id, P = PB[id];
+  if (P && P.ready && Date.now() - P.at < 3600000) return P; if (P && P.loading) return P.loading;
+  const ck = "cc.pb." + id; let L;
+  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 2) L = Object.assign(c, { feats: new Map(c.feats) }); } catch (e) {}
+  if (!L) L = { v: 2, feats: new Map(), time: null, depth: null, games: 0, lcSince: 0, ccDone: [] };
+  PB[id] = Object.assign(P || {}, { loading: (async () => {
+    if (!L.games) toast(bot.name + " is learning from all of your Lichess and Chess.com games… (first time only, about a minute)", 8000);
+    const samples = [];
+    if (bot.lichess) try {
+      const user = bot.lichess.toLowerCase();
+      const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true${L.lcSince ? "&since=" + (L.lcSince + 1) : ""}`, { headers: { Accept: "application/x-ndjson" } });
+      let n = 0;
+      for (const line of (await r.text()).split("\n")) {
         let gj; try { gj = JSON.parse(line); } catch (e) { continue; }
-        L.since = Math.max(L.since, gj.createdAt || 0);
+        L.lcSince = Math.max(L.lcSince, gj.createdAt || 0);
         if (!gj.moves || gj.variant !== "standard" || gj.initialFen) continue;
-        const me = ((gj.players.white.user || {}).id || "") === user.toLowerCase() ? "w" : ((gj.players.black.user || {}).id || "") === user.toLowerCase() ? "b" : null; if (!me) continue;
-        const sans = gj.moves.split(" "), clk = gj.clocks || [], base = gj.clock ? gj.clock.initial : 0, inc = gj.clock ? gj.clock.increment : 0;
-        R.loadGame(START, []); L.games++;
-        for (let i = 0; i < sans.length; i++) {
-          const side = i % 2 ? "b" : "w", legal = R.legalMoves(), want = sans[i].replace(/[+#]/g, "");
-          const m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
-          if (side === me) {
-            for (const x of legal) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (x === m || R.moveUci(x) === R.moveUci(m)) fe[0]++; L.feats.set(fk, fe); }
-            if (base > 0 && i >= 2 && clk[i] != null && clk[i - 2] != null) { const spent = (clk[i - 2] - clk[i]) * 10 + inc * 1000, f = spent / (base * 1000);
-              if (f > 0) { L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
-          }
-          R.makeMove(m);
-        }
+        const me = ((gj.players.white.user || {}).id || "") === user ? "w" : ((gj.players.black.user || {}).id || "") === user ? "b" : null; if (!me) continue;
+        const clocks = (gj.clocks || []).map(c => c * 10);
+        samples.push(...pbLearnGame(L, gj.moves.split(" "), me, clocks, gj.clock ? gj.clock.initial : 0, gj.clock ? gj.clock.increment : 0).filter(() => Math.random() < 0.12));
         if (++n % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
-      try { localStorage.setItem(ck, JSON.stringify({ v: 1, feats: [...L.feats], time: L.time, since: L.since, games: L.games })); } catch (e) {}
-    } catch (e) { console.warn("lichess style unavailable", e); }
-    LC[user] = Object.assign(L, { ready: true, at: Date.now() }); return LC[user];
+    } catch (e) { console.warn("lichess games unavailable", e); }
+    if (bot.chesscom) try {
+      const user = bot.chesscom.toLowerCase(), arch = (await (await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`)).json()).archives || [];
+      const cur = arch[arch.length - 1];
+      for (const url of arch) {
+        if (L.ccDone.includes(url) && url !== cur) continue;
+        const games = ((await (await fetch(url)).json()).games || []); let n = 0;
+        for (const gm of games) {
+          if (gm.rules && gm.rules !== "chess") continue; const key = gm.url || gm.uuid; L.ccSeen = L.ccSeen || []; if (key && L.ccSeen.includes(key)) continue; if (key) L.ccSeen.push(key);
+          const pg = gm.pgn && pbParsePgn(gm.pgn, user); if (!pg) continue;
+          samples.push(...pbLearnGame(L, pg.sans, pg.me, pg.clocks, pg.base, pg.inc).filter(() => Math.random() < 0.12));
+          if (++n % 5 === 0) await new Promise(r => setTimeout(r, 0));
+        }
+        if (url !== cur && !L.ccDone.includes(url)) L.ccDone.push(url);
+      }
+      L.ccSeen = (L.ccSeen || []).slice(-3000);
+    } catch (e) { console.warn("chess.com games unavailable", e); }
+    const save = () => { try { localStorage.setItem(ck, JSON.stringify(Object.assign({}, L, { feats: [...L.feats], loading: undefined }))); } catch (e) {} };
+    save(); PB[id] = Object.assign(L, { ready: true, at: Date.now() });
+    // depth estimate runs afterwards in the background (capped so it stays light), then is saved too
+    samples.sort(() => Math.random() - .5); pbEstimateDepth(L, samples.slice(0, 400)).then(save).catch(() => {});
+    return PB[id];
   })() });
-  return LC[user].loading;
+  return PB[id].loading;
 }
-const bookFor = bot => bot.lichess ? loadLichessBook(bot.lichess) : loadLearnBook(bot.elo);
+const bookFor = bot => (bot.lichess || bot.chesscom) ? loadPlayerBook(bot) : loadLearnBook(bot.elo);
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
