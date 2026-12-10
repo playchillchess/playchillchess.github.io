@@ -898,12 +898,14 @@ function challengeFriend(uid) {
     const sync = () => { const help = ev.checked || an.checked; if (help) rated = false; rb.forEach(x => { x.classList.toggle("on", (x.dataset.rt === "1") === rated); x.disabled = x.dataset.rt === "1" && help; }); note.textContent = help ? "Rated is off while the eval bar is on, so nobody gains rating with engine help." : rated ? "Counts for both players' ratings." : "Doesn't affect ratings."; };
     ev.onchange = an.onchange = sync; rb.forEach(x => x.onclick = () => { if (x.disabled) return; rated = x.dataset.rt === "1"; sync(); }); sync();
     b.querySelector("#chX").onclick = closeModal;
-    b.querySelector("#chGo").onclick = () => { const [tb, ti] = b.querySelector("#chTc").value.split(",").map(Number); closeModal(); sendChallenge(uid, { ev: ev.checked, an: true, elo: b.querySelector("#chElo").checked, rated: rated && !ev.checked, tc: { b: tb, i: ti } }); };
+    b.querySelector("#chGo").onclick = () => { const [tb, ti] = b.querySelector("#chTc").value.split(",").map(Number), eloOn = !!(b.querySelector("#chElo") || {}).checked, opts = { ev: ev.checked, an: true, elo: eloOn, rated: rated && !ev.checked, tc: { b: tb, i: ti } }; closeModal(); sendChallenge(uid, opts); };   // read everything before closing: closing empties the menu
   });
 }
 function sendChallenge(uid, o) {
   o = o || {}; const assist = true;
-  if (!S.player || (G && !G.over)) return; const f = frWith(uid); if (!f || f.status !== "accepted") return;
+  if (!S.player) { toast("Sign in to challenge friends."); return; }
+  if (G && !G.over) { toast("Finish your current game first."); return; }
+  const f = frWith(uid); if (!f || f.status !== "accepted") { toast("You can only challenge accepted friends."); return; }
   const tc = o.tc || (S.setup.tc.d ? { b: 300, i: 0 } : S.setup.tc), cat = catOf(tc), me = Store.uid, mine = S.player.ratings[cat];
   const theirs = ((S.board || []).find(p => p.uid === uid) || {}).ratings || {}, tr = theirs[cat] || { r: 1500, rd: 350 };
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), meW = Math.random() < .5, per = tc.b * 1000;
