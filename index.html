@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network trained on all of Jim's Lichess and Chess.com games to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network that first learned from 7,000 games of players at Jim's level, then from all of Jim's Lichess and Chess.com games (his mistakes counted at 2.5%), to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1699,14 +1699,15 @@ async function jnLoad() {
     const meta = await (await fetch("jim_meta.json", { cache: "no-cache" })).json();
     try { const db = await jnDB(); const W = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("jim"); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
       if (W && W.ver === meta.ver) { JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
-    const buf = new Uint8Array(await (await fetch("jim_model.bin")).arrayBuffer()); let off = 0;
+    const parts = await Promise.all((meta.parts || ["jim_model.bin"]).map(async p => new Uint8Array(await (await fetch(p)).arrayBuffer())));
+    const buf = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); { let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; } } let off = 0;
     const layer = (rows, cols) => {   // int8 weights with one float32 scale per output column, then float32 biases
       const sc = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4;
       const q = new Int8Array(buf.buffer, off, rows * cols); off += rows * cols;
       const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
       const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
     const H1 = meta.H1, H2 = meta.H2, [w1, b1] = layer(902, H1), [w2, b2] = layer(H1, H2), [w3, b3] = layer(H2, 4096);
-    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
+    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0, polished: meta.polished ? 1 : 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
@@ -1776,9 +1777,9 @@ function jimNetMove(g) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
   const x = jnEncode(g.moves.length), { out } = jnForward(JN.W, x), T = 0.6;
   const lg = legal.map(m => out[jnIdx(m, x.stm)] / T), mx = Math.max(...lg); let ws = lg.map(v => Math.exp(v - mx));
-  R.loadGame(g.start, g.moves); const sc = rootScores(legal, 2), best = Math.max(...sc); R.loadGame(g.start, g.moves);   // blunder guard: captures played out
+  R.loadGame(g.start, g.moves); const sc = rootScores(legal, legal.length > 35 ? 2 : 3), best = Math.max(...sc); R.loadGame(g.start, g.moves);   // blunder guard: one move deeper, captures played out
   if (best > 90000) return R.moveUci(legal[sc.indexOf(best)]);   // take a mate it sees
-  ws = ws.map((w, k) => best - sc[k] >= 200 ? w * 0.03 : w);   // moves that hang 2+ pawns: only 3% as likely
+  ws = ws.map((w, k) => { const l = best - sc[k]; return l >= 250 ? w * 0.005 : l >= 150 ? w * 0.02 : l >= 90 ? w * 0.4 : w; });   // hanging pieces almost never, losing a pawn rarely
   legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });   // promotions: almost always a queen
   const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot;
   for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) return R.moveUci(legal[k]); }
