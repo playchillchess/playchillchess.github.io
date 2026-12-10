@@ -1703,23 +1703,36 @@ async function jnLoad() {
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
-// Keep learning: once a day, fetch Jim's games played after the network's last training and train on his moves.
+// Keep learning, for EVERYONE: Jim's new games go into one shared list in the database (botstats/jimnet_sync). Any
+// browser that loads Jim checks Lichess and Chess.com once a day and adds games newer than the list. Every browser then
+// trains its copy on that same list, in the same order with the same settings, so all players get the same Jim.
+async function jnShared() { try { const s = await FB.getDoc(FB.doc(FB.db, "botstats", "jimnet_sync")); return s.exists() ? s.data() : null; } catch (e) { return null; } }
+async function jnFetchNew(since) {
+  const games = [];
+  try { const r = await fetch(`https://lichess.org/api/games/user/coolboijustin14?moves=true&since=${since + 1}`, { headers: { Accept: "application/x-ndjson" } });
+    for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
+      const me = (g.players.white.user || {}).id === "coolboijustin14" ? "w" : (g.players.black.user || {}).id === "coolboijustin14" ? "b" : null; if (me) games.push({ ts: g.createdAt, me, m: g.moves }); } } catch (e) {}
+  try { const arch = (await (await fetch("https://api.chess.com/pub/player/justinwow1234/games/archives")).json()).archives || [];
+    for (const u of arch.slice(-2)) for (const g of ((await (await fetch(u)).json()).games || [])) { if (g.rules !== "chess" || !g.pgn || g.end_time * 1000 <= since) continue; const pg = pbParsePgn(g.pgn, "justinwow1234"); if (pg) games.push({ ts: g.end_time * 1000, me: pg.me, m: pg.sans.join(" ") }); } } catch (e) {}
+  return games;
+}
 async function jnSelfTrain() {
+  if (JN.training || Store.mode !== "cloud") return; JN.training = true;
   try {
-    if (JN.training || Date.now() - (+(localStorage.getItem("cc.jn.check") || 0)) < 86400000) return; JN.training = true; localStorage.setItem("cc.jn.check", String(Date.now()));
-    const W = JN.W, since = W.ts || 0, games = [];
-    try { const r = await fetch(`https://lichess.org/api/games/user/coolboijustin14?moves=true&since=${since + 1}`, { headers: { Accept: "application/x-ndjson" } });
-      for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
-        const me = (g.players.white.user || {}).id === "coolboijustin14" ? "w" : (g.players.black.user || {}).id === "coolboijustin14" ? "b" : null; if (me) games.push({ ts: g.createdAt, me, sans: g.moves.split(" ") }); } } catch (e) {}
-    try { const arch = (await (await fetch("https://api.chess.com/pub/player/justinwow1234/games/archives")).json()).archives || [];
-      for (const u of arch.slice(-2)) for (const g of ((await (await fetch(u)).json()).games || [])) { if (g.rules !== "chess" || !g.pgn || g.end_time * 1000 <= since) continue; const pg = pbParsePgn(g.pgn, "justinwow1234"); if (pg) games.push({ ts: g.end_time * 1000, me: pg.me, sans: pg.sans }); } } catch (e) {}
-    if (!games.length) { JN.training = false; return; }
+    let sh = await jnShared(), list = (sh && sh.games) || [];
+    const last = list.length ? list[list.length - 1].ts : JN.meta.last_ts;
+    if (Date.now() - ((sh && sh.checked) || 0) > 86400000) {   // someone checks once a day for everyone
+      const add = (await jnFetchNew(last)).filter(g => g.ts > last).sort((a, b) => a.ts - b.ts);
+      list = list.concat(add).slice(-1500);
+      await FB.setDoc(FB.doc(FB.db, "botstats", "jimnet_sync"), { games: list, checked: Date.now() }).catch(e => console.warn("jim sync", e && e.code));
+    }
+    const W = JN.W, done = W.n || 0; if (list.length <= done) { JN.training = false; return; }
     const samples = [];
-    for (const g of games) { R.loadGame(START, []); for (let i = 0; i < g.sans.length; i++) { const want = g.sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+    for (const g of list.slice(done)) { const sans = g.m.split(" "); R.loadGame(START, []); for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
       if ((i % 2 ? "b" : "w") === g.me) { const x = jnEncode(i); samples.push([x, jnIdx(m, x.stm)]); } R.makeMove(m); } }
-    for (let ep = 0; ep < 2; ep++) { samples.sort(() => Math.random() - .5); for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], 0.002); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); } }
-    W.ts = Math.max(since, ...games.map(g => g.ts)); W.n = (W.n || 0) + games.length; await jnSave(W);
-    console.log(`Jim - Bot trained itself on ${games.length} new games`);
+    for (let ep = 0; ep < 2; ep++) for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], 0.002); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); }   // same order everywhere
+    W.n = list.length; W.ts = list[list.length - 1].ts; await jnSave(W);
+    console.log(`Jim - Bot trained on ${list.length - done} new games (shared with everyone)`);
   } catch (e) { console.warn("Jim self-training skipped", e); }
   JN.training = false;
 }
