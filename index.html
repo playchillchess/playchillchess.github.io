@@ -1685,13 +1685,13 @@ function jnTrainStep(W, x, target, lr) {   // one SGD step on one of Jim's real 
   for (let j = 0; j < H; j++) W.b1[j] -= lr * g1[j];
 }
 const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 1); q.onupgradeneeded = () => q.result.createObjectStore("w"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H: W.H, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
+async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H: W.H, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
 async function jnLoad() {
   if (JN.ready) return JN.ready;
   JN.ready = (async () => {
     const meta = await (await fetch("jim_meta.json", { cache: "no-cache" })).json();
     try { const db = await jnDB(); const W = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("jim"); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
-      if (W && W.ver === meta.ver) { JN.W = W; JN.meta = meta; jnSelfTrain(); return JN; } } catch (e) {}
+      if (W && W.ver === meta.ver) { JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
     const buf = new Uint8Array(await (await fetch("jim_model.bin")).arrayBuffer()); let off = 0;
     const layer = (rows, cols) => {   // int8 weights with one float32 scale per output column, then float32 biases
       const sc = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4;
@@ -1699,7 +1699,7 @@ async function jnLoad() {
       const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
       const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
     const H = meta.H, [w1, b1] = layer(774, H), [w2, b2] = layer(H, H), [w3, b3] = layer(H, 4096);
-    JN.W = { H, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); return JN;
+    JN.W = { H, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
@@ -1735,6 +1735,35 @@ async function jnSelfTrain() {
     console.log(`Jim - Bot trained on ${list.length - done} new games (shared with everyone)`);
   } catch (e) { console.warn("Jim self-training skipped", e); }
   JN.training = false;
+}
+// Live training on the website: the first time a browser loads Jim, it re-trains the network in the background on Jim's
+// ~300 most recent games, with each of his moves checked by the lookahead (captures played out). Good moves count fully,
+// mistakes and blunders (1.5+ pawns lost) only 2.5%, so Jim keeps his style but drops his worst habits. Saved when done.
+async function jnPolish() {
+  const W = JN.W; if (!W || W.polished || JN.polishing) return; JN.polishing = true;
+  try {
+    const games = [];
+    try { const r = await fetch("https://lichess.org/api/games/user/coolboijustin14?moves=true&max=250", { headers: { Accept: "application/x-ndjson" } });
+      for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
+        const me = (g.players.white.user || {}).id === "coolboijustin14" ? "w" : (g.players.black.user || {}).id === "coolboijustin14" ? "b" : null; if (me) games.push({ ts: g.createdAt, me, sans: g.moves.split(" ") }); } } catch (e) {}
+    try { const arch = (await (await fetch("https://api.chess.com/pub/player/justinwow1234/games/archives")).json()).archives || [];
+      for (const u of arch.slice(-1)) for (const g of ((await (await fetch(u)).json()).games || []).slice(-50)) { if (g.rules !== "chess" || !g.pgn) continue; const pg = pbParsePgn(g.pgn, "justinwow1234"); if (pg) games.push({ ts: g.end_time * 1000, me: pg.me, sans: pg.sans }); } } catch (e) {}
+    games.sort((a, b) => a.ts - b.ts); let n = 0, bad = 0;
+    for (const g of games) {
+      R.loadGame(START, []); const played = [];
+      for (let i = 0; i < g.sans.length; i++) { R.loadGame(START, played); const want = g.sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+        if ((i % 2 ? "b" : "w") === g.me) {
+          const legal = R.legalMoves(), k = legal.indexOf(m), x = jnEncode(i), target = jnIdx(m, x.stm);
+          const sc = rootScores(legal, 2), loss = Math.max(...sc) - sc[k], w = loss >= 150 ? 0.025 : 1; if (w < 1) bad++;
+          R.loadGame(START, played); jnTrainStep(W, x, target, 0.0015 * w); n++;
+          if (n % 10 === 0) await new Promise(r => setTimeout(r, 0));
+        }
+        played.push(R.moveUci(m));
+      }
+    }
+    W.polished = 1; await jnSave(W); console.log(`Jim - Bot live training done: ${n} of Jim's moves, ${bad} mistakes/blunders counted at 2.5%`);
+  } catch (e) { console.warn("Jim live training skipped", e); }
+  JN.polishing = false;
 }
 function jimNetMove(g) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
