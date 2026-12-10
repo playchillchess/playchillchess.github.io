@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned only from Jim's games with 80%+ accuracy (85% Lichess, 15% Chess.com), newest games counting most: the kinds of moves he picks, his openings, how deep and how long he thinks, and how often and how he goes wrong. Never copies his moves. 95% his current play, 5% learning from its own losses at his real learning rate." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network trained on all of Jim's Lichess and Chess.com games to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1371,6 +1371,7 @@ function rootScores(legal, depth) {   // score of each root move at this depth (
   return legal.map(m => { R.makeMove(m); const v = -bsSearch(depth - 1, -1e9, 1e9, 1, st); R.unmakeMove(); return v; });
 }
 function learnedMove(g, lb, eloIn) {
+  if (lb && lb.jimnet) return jimNetMove(g);
   if (lb && lb.jim) return jimMove(g, lb, eloIn);
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   if (lb && lb.book && lb.book.size && g.moves.length < 24) {   // a player bot plays its owner's own openings
@@ -1642,7 +1643,96 @@ function jimMove(g, lb, eloIn) {
   for (let j = 0; j < pool.length; j++) { rr -= ws[j]; if (rr <= 0) { R.loadGame(g.start, g.moves); if (bad) (g.badKinds = g.badKinds || []).push(moveFeat(legal[pool[j]]).split("|")[0]); return R.moveUci(legal[pool[j]]); } }
   R.loadGame(g.start, g.moves); return R.moveUci(legal[pool[0]]);
 }
-const bookFor = async bot => (bot.lichess || bot.chesscom) ? pbView(bot, await loadPlayerBook(bot)) : loadLearnBook(bot.elo);
+// ================= Jim - Bot: neural network trained on Jim's own games =================
+// A small network (774 inputs → 512 → 512 → 4096 from-to moves) trained on every position from all of Jim's Lichess
+// and Chess.com games to predict the move JIM would play there. No engine, no copying games: it has learned his habits
+// and picks his likely move in positions it has never seen. It also keeps training itself in your browser on any new
+// games Jim plays after it was trained (checked once a day), so it keeps up with how he plays now.
+const JN = { ready: null };
+function jnEncode(ply) {   // same encoding as the training script: board from the mover's side, castling, "this is Jim", move number
+  const v = new Float32Array(774), stm = R.side() === 0 || R.side() === "w" ? 0 : 1, act = [];
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (!p) continue;
+    const black = !!(p & 8), own = black === !!stm, s = (stm ? 7 - r : r) * 8 + f, k = ((p & 7) - 1 + (own ? 0 : 6)) * 64 + s; v[k] = 1; act.push(k); }
+  const cr = (R.getFen().split(" ")[2] || "-"), us = stm ? ["k", "q"] : ["K", "Q"], th = stm ? ["K", "Q"] : ["k", "q"];
+  [us[0], us[1], th[0], th[1]].forEach((c, i) => { if (cr.includes(c)) { v[768 + i] = 1; act.push(768 + i); } });
+  v[772] = 1; act.push(772); v[773] = Math.min(ply, 100) / 100; act.push(773);
+  return { v, act, stm };
+}
+function jnForward(W, x) {   // returns hidden layers + logits
+  const H = W.H, h1 = new Float32Array(H), h2 = new Float32Array(H), out = new Float32Array(4096);
+  for (let j = 0; j < H; j++) h1[j] = W.b1[j];
+  for (const k of x.act) { const xv = x.v[k], o = k * H; for (let j = 0; j < H; j++) h1[j] += W.w1[o + j] * xv; }
+  for (let j = 0; j < H; j++) if (h1[j] < 0) h1[j] = 0;
+  for (let j = 0; j < H; j++) h2[j] = W.b2[j];
+  for (let i = 0; i < H; i++) { const a = h1[i]; if (!a) continue; const o = i * H; for (let j = 0; j < H; j++) h2[j] += W.w2[o + j] * a; }
+  for (let j = 0; j < H; j++) if (h2[j] < 0) h2[j] = 0;
+  out.set(W.b3);
+  for (let i = 0; i < H; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; for (let j = 0; j < 4096; j++) out[j] += W.w3[o + j] * a; }
+  return { h1, h2, out };
+}
+const jnIdx = (m, stm) => { const sq = q => (stm ? 7 - (q >> 4) : (q >> 4)) * 8 + (q & 7); return sq(R.mFrom(m)) * 64 + sq(R.mTo(m)); };
+function jnTrainStep(W, x, target, lr) {   // one SGD step on one of Jim's real moves (cross-entropy on the from-to output)
+  const { h1, h2, out } = jnForward(W, x), H = W.H; let mx = -1e9; for (const v of out) if (v > mx) mx = v;
+  let s = 0; const p = new Float32Array(4096); for (let j = 0; j < 4096; j++) { p[j] = Math.exp(out[j] - mx); s += p[j]; }
+  for (let j = 0; j < 4096; j++) p[j] /= s; p[target] -= 1;   // dL/dout
+  const g2 = new Float32Array(H);
+  for (let i = 0; i < H; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096; let g = 0; for (let j = 0; j < 4096; j++) { g += W.w3[o + j] * p[j]; W.w3[o + j] -= lr * a * p[j]; } g2[i] = g; }
+  for (let j = 0; j < 4096; j++) W.b3[j] -= lr * p[j];
+  const g1 = new Float32Array(H);
+  for (let i = 0; i < H; i++) { const a = h1[i]; const o = i * H; let g = 0; for (let j = 0; j < H; j++) { if (!h2[j]) continue; g += W.w2[o + j] * g2[j]; if (a) W.w2[o + j] -= lr * a * g2[j]; } g1[i] = h1[i] ? g : 0; }
+  for (let j = 0; j < H; j++) if (h2[j]) W.b2[j] -= lr * g2[j];
+  for (const k of x.act) { const xv = x.v[k], o = k * H; for (let j = 0; j < H; j++) if (g1[j]) W.w1[o + j] -= lr * xv * g1[j]; }
+  for (let j = 0; j < H; j++) W.b1[j] -= lr * g1[j];
+}
+const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 1); q.onupgradeneeded = () => q.result.createObjectStore("w"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H: W.H, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
+async function jnLoad() {
+  if (JN.ready) return JN.ready;
+  JN.ready = (async () => {
+    const meta = await (await fetch("jim_meta.json", { cache: "no-cache" })).json();
+    try { const db = await jnDB(); const W = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("jim"); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+      if (W && W.ver === meta.ver) { JN.W = W; JN.meta = meta; jnSelfTrain(); return JN; } } catch (e) {}
+    const buf = new Uint8Array(await (await fetch("jim_model.bin")).arrayBuffer()); let off = 0;
+    const layer = (rows, cols) => {   // int8 weights with one float32 scale per output column, then float32 biases
+      const sc = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4;
+      const q = new Int8Array(buf.buffer, off, rows * cols); off += rows * cols;
+      const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
+      const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
+    const H = meta.H, [w1, b1] = layer(774, H), [w2, b2] = layer(H, H), [w3, b3] = layer(H, 4096);
+    JN.W = { H, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); return JN;
+  })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
+  return JN.ready;
+}
+// Keep learning: once a day, fetch Jim's games played after the network's last training and train on his moves.
+async function jnSelfTrain() {
+  try {
+    if (JN.training || Date.now() - (+(localStorage.getItem("cc.jn.check") || 0)) < 86400000) return; JN.training = true; localStorage.setItem("cc.jn.check", String(Date.now()));
+    const W = JN.W, since = W.ts || 0, games = [];
+    try { const r = await fetch(`https://lichess.org/api/games/user/coolboijustin14?moves=true&since=${since + 1}`, { headers: { Accept: "application/x-ndjson" } });
+      for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
+        const me = (g.players.white.user || {}).id === "coolboijustin14" ? "w" : (g.players.black.user || {}).id === "coolboijustin14" ? "b" : null; if (me) games.push({ ts: g.createdAt, me, sans: g.moves.split(" ") }); } } catch (e) {}
+    try { const arch = (await (await fetch("https://api.chess.com/pub/player/justinwow1234/games/archives")).json()).archives || [];
+      for (const u of arch.slice(-2)) for (const g of ((await (await fetch(u)).json()).games || [])) { if (g.rules !== "chess" || !g.pgn || g.end_time * 1000 <= since) continue; const pg = pbParsePgn(g.pgn, "justinwow1234"); if (pg) games.push({ ts: g.end_time * 1000, me: pg.me, sans: pg.sans }); } } catch (e) {}
+    if (!games.length) { JN.training = false; return; }
+    const samples = [];
+    for (const g of games) { R.loadGame(START, []); for (let i = 0; i < g.sans.length; i++) { const want = g.sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+      if ((i % 2 ? "b" : "w") === g.me) { const x = jnEncode(i); samples.push([x, jnIdx(m, x.stm)]); } R.makeMove(m); } }
+    for (let ep = 0; ep < 2; ep++) { samples.sort(() => Math.random() - .5); for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], 0.002); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); } }
+    W.ts = Math.max(since, ...games.map(g => g.ts)); W.n = (W.n || 0) + games.length; await jnSave(W);
+    console.log(`Jim - Bot trained itself on ${games.length} new games`);
+  } catch (e) { console.warn("Jim self-training skipped", e); }
+  JN.training = false;
+}
+function jimNetMove(g) {
+  R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
+  const x = jnEncode(g.moves.length), { out } = jnForward(JN.W, x), T = 0.85;
+  const lg = legal.map(m => out[jnIdx(m, x.stm)] / T), mx = Math.max(...lg); let ws = lg.map(v => Math.exp(v - mx));
+  legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });   // promotions: almost always a queen
+  const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot;
+  for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) return R.moveUci(legal[k]); }
+  return R.moveUci(legal[0]);
+}
+const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : loadLearnBook(bot.elo);
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
