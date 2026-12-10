@@ -703,7 +703,7 @@ function onlineNote() {
 function onlinePreview() { if (Store.mode !== "cloud") return `<button class="btn" id="signInInline" style="width:100%">Sign in or create an account</button>`; if (!S.player) return "Your rating appears once your account loads."; const placement = S.player.placement; if (placement && !placement.complete) return `Rating placement · ${placement.games || 0}/${PLACEMENT_MATCHES} games complete. Play three Synapse matches before entering the rated queue.`; const c = S.setup.cat, q = others().filter(x => x.st === "queue" && x.q && x.q.tc === tcKey(S.setup.tc)).length; return `${CAT_NAME[c]} ${fmtR(S.player.ratings[c])} · ${q} waiting for ${tcLabel(S.setup.tc)}`; }
 function onlineListHtml() {
   const list = others();
-  const botRows = Store.mode === "cloud" ? BOTS.filter(b => b.learner).map(b => `<div class="bot" style="cursor:default"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${esc(b.name)}</b> <span class="tag">Bot</span><small>Looking for a game · learns from ChillChess games</small></div><span class="elo">${learnerElo(b)}</span></div>`).join("") : "";
+  const botRows = Store.mode === "cloud" ? BOTS.filter(b => b.learner).map(b => `<div class="bot" style="cursor:default"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${esc(b.name)}</b> <span class="tag">Bot</span><small>${esc(botBusyText(b))}</small></div><span class="elo">${learnerElo(b)}</span></div>`).join("") : "";
   if (!list.length) return botRows || `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
   return botRows + list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}${c.st === "game" && c.matchId && !(G && !G.over) ? ` <button class="tag" data-watch="${esc(c.matchId)}" style="cursor:pointer;background:none">Watch</button>` : ""}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
@@ -827,7 +827,7 @@ function initRoom() {
   FB.onSnapshot(FB.query(FB.collection(FB.db, "matches"), FB.where("players", "array-contains", Store.uid)), s => onMatchesForMe(s.docs.map(d => Object.assign({ id: d.id }, d.data()))), e => console.error(e));
   ON.ready = true; setPres({ st: "idle" });
   document.addEventListener("visibilitychange", () => setPres({}));
-  initFriends(); initBotStats();
+  initFriends(); initBotStats(); initBotGames();
   setInterval(() => { if (ON.ready) setPres({}); }, 20000);
   addEventListener("pagehide", () => { try { FB.setDoc(FB.doc(FB.db, "lobby", Store.uid), { uid: Store.uid, st: "idle", at: 0 }); } catch (e) {} });
   if (S.route === "play" && !G) renderSetup();
@@ -988,7 +988,7 @@ function renderLive() {
 
 // ================= spectating =================
 const SP = { id: null, m: null, unsub: null, at: 0 };
-const gamePath = id => String(id).startsWith("live:") ? ["live", String(id).slice(5)] : ["matches", id];
+const gamePath = id => String(id).startsWith("live:") ? ["live", String(id).slice(5)] : String(id).startsWith("bg:") ? ["botgames", String(id).slice(3)] : ["matches", id];
 // Every bot/placement game a signed-in player plays is mirrored to live/{uid} so anyone can spectate it.
 function pubLive(g, ended) {
   if (!g || g.online || Store.mode !== "cloud" || !Store.uid || !S.player) return;
@@ -1028,7 +1028,9 @@ function sansOf(start, moves) { const out = []; R.loadGame(start, []); for (cons
 function liveGames() {
   const t = Date.now() - 60000, by = {};
   for (const c of ON.lobby || []) { if (!c || c.at < t || c.st !== "game" || !c.matchId || c.uid === Store.uid) continue; (by[c.matchId] = by[c.matchId] || []).push(c); }
-  return Object.entries(by).map(([id, ps]) => ({ id, ps }));
+  const out = Object.entries(by).map(([id, ps]) => ({ id, ps }));
+  for (const [id, x] of Object.entries(BB.live || {})) out.push({ id: "bg:" + id, ps: [{ handle: (x.names || {})[x.white] || "Bot", act: "vs " + ((x.names || {})[x.black] || "Bot") + " · 3+0 rated (bots)" }] });
+  return out;
 }
 function liveGamesHtml() {
   if (Store.mode !== "cloud") return `<div class="empty" style="padding:8px">Sign in to watch live games.</div>`;
@@ -1218,9 +1220,9 @@ function sendChat(text) {
 }
 // ================= learning bots =================
 // Every finished game on ChillChess (bot or online, with at least 8 plies) goes into a shared "corpus".
-// The five learning bots build an opening-to-middlegame move book only from moves played by people near
-// their own rating, and play those moves with the same frequencies. Where nobody near their level has been
-// in the position, they fall back to Synapse's human model at their Elo. They learn more as more games are played.
+// The five learning bots know ONLY what they learn from games saved here (people's and other bots'): never Synapse.
+// They aren't trying to get better: they copy how players at their current rating play. Win rated games and their
+// rating climbs, so they start copying stronger players; lose and they slide down to copy weaker ones.
 const LEARN = { book: {}, loading: {} };
 const learnBand = e => Math.round((+e || 1500) / 100);
 function corpusElos(g) {
@@ -1234,7 +1236,7 @@ function saveCorpus(g, winner, reason) {
   if (g.online) { if (g.me !== "w") return; const rt = g.matchRatings || {}; w = rt.w; b = rt.b; human = "wb"; if (!w || !b) return; }
   else { const e = corpusElos(g); w = e.w; b = e.b; human = e.human; }
   const id = (g.online ? "o" : "b") + "_" + String(g.gid || g.id).replace(/[^\w-]/g, "").slice(0, 40);
-  const d = { by: Store.uid, m: g.moves.slice(0, 160).join(" "), w: Math.round(w), b: Math.round(b), bw: learnBand(w), bb: learnBand(b), human, online: !!g.online, res: winner || "d", at: Date.now() };
+  const d = { by: Store.uid, m: g.moves.slice(0, 160).join(" "), t: (g.mt || []).slice(0, 160).map(x => Math.min(9999, Math.round(x / 100))).join(" "), tb: g.tc && !g.tc.d ? g.tc.b : 0, w: Math.round(w), b: Math.round(b), bw: learnBand(w), bb: learnBand(b), human, online: !!g.online, res: winner || "d", at: Date.now() };
   FB.setDoc(FB.doc(FB.db, "corpus", id), d).catch(e => console.warn("corpus save skipped", e && e.code));
 }
 // A bot rated ~1200 reads EVERY saved ChillChess game where a side was rated near 1200 (people and bots), and learns:
@@ -1242,8 +1244,9 @@ function saveCorpus(g, winner, reason) {
 //    so transpositions count), with how often each move was chosen there;
 //  - playstyle: how often that level captures, gives check, castles early, brings the queen out early and trades,
 //    which picks the closest Synapse style (attacker, defender, materialist, gambiteer, positional, grinder);
-//  - everything else (tactical vision, blunder rate, time use) comes from Synapse's human model at that exact rating.
-// The book refreshes every 10 seconds in the background while a bot plays, so each new game feeds in right away.
+//  - in new positions: how often that level picks each kind of move (captures, checks, castling, retreats, and moves
+//    that leave the piece hanging), so blunder rate and tactical habits come from real games at that level too.
+// The book refreshes every 10 seconds (only new games are read), so each new game feeds in right away.
 const posKey = fen => fen.split(" ").slice(0, 4).join(" ");
 const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 10, queen out by move 5, pawn moves
   blaze: { cap: .22, chk: .09, castle: .55, queen: .35, pawn: .30 }, fortress: { cap: .18, chk: .03, castle: .95, queen: .10, pawn: .36 },
@@ -1257,52 +1260,66 @@ async function loadLearnBook(elo) {
   return LEARN.loading[key];
 }
 function buildLearnBook(key) {
+  // Incremental: each refresh only reads games it hasn't seen yet, so checking every 10 s stays cheap.
   return (async () => {
-    const book = new Map(); let games = 0; const st = { moves: 0, cap: 0, chk: 0, sides: 0, castle: 0, queen: 0, pawn: 0 };
+    const prev = LEARN.book[key] || null;
+    const L = prev && prev.seen ? prev : { book: new Map(), feats: new Map(), seen: new Set(), games: 0, width: 2, style: "synapse" };
     if (Store.mode === "cloud") {
-      for (const width of [2, 4]) {                                // ±200 first, widen to ±400 if there are under 20 games
-        const lo = key - width, hi = key + width, docs = [];
-        try {
-          for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", lo), FB.where(f, "<=", hi), FB.limit(5000))); s.docs.forEach(x => docs.push(x.data())); }
-        } catch (e) { console.warn("learning book unavailable", e && e.code); }
-        const seen = new Set(); book.clear(); games = 0; for (const k in st) st[k] = 0;
+      const fetchBand = async width => { const docs = []; for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", key - width), FB.where(f, "<=", key + width), FB.limit(5000))); s.docs.forEach(x => docs.push(x.data())); } return docs; };
+      try {
+        let docs = await fetchBand(L.width);
+        if (L.width === 2 && new Set(docs.map(d => d && d.m)).size < 20) { L.width = 4; L.book.clear(); L.feats.clear(); L.seen.clear(); L.games = 0; docs = await fetchBand(4); }   // too few games at ±200: use ±400
         for (const d of docs) {
-          if (!d || typeof d.m !== "string" || seen.has(d.m)) continue; seen.add(d.m);
-          const mv = d.m.split(" "), ok = { w: Math.abs(learnBand(d.w) - key) <= width, b: Math.abs(learnBand(d.b) - key) <= width };
-          games++; R.loadGame(START, []); const castled = { w: false, b: false }, qOut = { w: false, b: false };
+          if (!d || typeof d.m !== "string" || L.seen.has(d.m)) continue; L.seen.add(d.m); L.games++;
+          const mv = d.m.split(" "), ok = { w: Math.abs(learnBand(d.w) - key) <= L.width, b: Math.abs(learnBand(d.b) - key) <= L.width };
+          if (typeof d.t === "string" && d.tb > 0) { const ts = d.t.split(" "); L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+            for (let i = 2; i < ts.length; i++) { if (!ok[i % 2 ? "b" : "w"]) continue; const f = (+ts[i] * 100) / (d.tb * 1000); if (!(f > 0)) continue; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
+          R.loadGame(START, []);
           for (let i = 0; i < mv.length; i++) {
             const side = i % 2 ? "b" : "w", m = R.parseUci(mv[i]); if (!m) break;
             if (ok[side]) {
-              const k = posKey(R.getFen()); let e = book.get(k); if (!e) { e = new Map(); book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
-              const pc = R.pieceAt(R.mFrom(m)) & 7, cap = !!R.pieceAt(R.mTo(m));
-              st.moves++; if (cap) st.cap++; if (pc === 1) st.pawn++;
-              if (pc === 6 && Math.abs((R.mTo(m) & 7) - (R.mFrom(m) & 7)) === 2 && i < 20) castled[side] = true;
-              if (pc === 5 && i < 10) qOut[side] = true;
+              for (const x of R.legalMoves()) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (R.moveUci(x) === mv[i]) fe[0]++; L.feats.set(fk, fe); }
+              const k = posKey(R.getFen()); let e = L.book.get(k); if (!e) { e = new Map(); L.book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
             }
-            R.makeMove(m); if (ok[side] && R.inCheck()) st.chk++;
+            R.makeMove(m);
           }
-          for (const sd of ["w", "b"]) if (ok[sd]) { st.sides++; if (castled[sd]) st.castle++; if (qOut[sd]) st.queen++; }
+          await new Promise(r => setTimeout(r, 0));                    // let the page breathe between games
         }
-        if (games >= 20) break;
-      }
+      } catch (e) { console.warn("learning book unavailable", e && e.code); }
     }
-    let style = "synapse";
-    if (st.moves >= 200 && st.sides >= 10) {
-      const prof = { cap: st.cap / st.moves, chk: st.chk / st.moves, castle: st.castle / st.sides, queen: st.queen / st.sides, pawn: st.pawn / st.moves };
-      let best = 1e9; for (const [nm, p] of Object.entries(STYLE_PROFILES)) { const d = ((prof.cap - p.cap) / .05) ** 2 + ((prof.chk - p.chk) / .02) ** 2 + ((prof.castle - p.castle) / .15) ** 2 + ((prof.queen - p.queen) / .1) ** 2 + ((prof.pawn - p.pawn) / .05) ** 2; if (d < best) { best = d; style = nm; } }
-      LEARN.profile = Object.assign(LEARN.profile || {}, { [key]: prof });
-    }
-    LEARN.book[key] = { book, games, style, at: Date.now() }; delete LEARN.loading[key]; return LEARN.book[key];
+    L.at = Date.now(); LEARN.book[key] = L; delete LEARN.loading[key]; return L;
   })();
 }
+// What kind of move this is, in terms a learner can count: piece, what it takes, check, castle, promotion,
+// forward/back, and whether the destination is attacked by the opponent (hangs) — that last one is how a low-rated
+// bot learns to hang pieces exactly as often as low-rated players do, and a high-rated one learns not to.
+function moveFeat(m) {
+  const f = R.mFrom(m), t = R.mTo(m), pc = R.pieceAt(f) & 7, cap = R.pieceAt(t) & 7, white = !(R.pieceAt(f) & 8);
+  const dr = ((t >> 4) - (f >> 4)) * (white ? 1 : -1), castle = pc === 6 && Math.abs((t & 7) - (f & 7)) === 2;
+  R.makeMove(m); const chk = R.inCheck(); let hang = 0;
+  for (const r of R.legalMoves()) if (R.mTo(r) === t) { hang = 1; break; }
+  R.unmakeMove();
+  return [pc, cap, chk ? 1 : 0, castle ? 1 : 0, Math.sign(dr), hang].join(".");
+}
+// How long this level thinks: a log-normal draw from the learned share of the starting clock per move for this
+// phase, applied to this game's base time and capped by what's left. Unknown yet → null (use the usual human delay).
+function learnedDelay(lb, ply, baseSec, left) {
+  if (!lb || !lb.time || !baseSec) return null; const ph = ply < 20 ? 0 : ply < 60 ? 1 : 2, c = lb.time[ph]; if (!c || c[0] < 15) return null;
+  const mu = c[1] / c[0], sd = Math.sqrt(Math.max(0.01, c[2] / c[0] - mu * mu)), z = Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
+  const ms = Math.exp(mu + sd * z) * baseSec * 1000; return Math.max(250, Math.min(ms, (left || ms) * 0.3, 60000));
+}
 function learnedMove(g, lb) {
-  if (!lb || !lb.book) return null; R.loadGame(g.start, g.moves); const e = lb.book.get(posKey(R.getFen())); if (!e) return null;
-  let total = 0; for (const v of e.values()) total += v;
-  if (Math.random() > Math.min(0.92, total / (total + 1))) return null;  // a single example isn't always copied
-  const legal = new Set(R.legalMoves().map(x => R.moveUci(x)));
-  let r = Math.random() * total;
-  for (const [u, c] of e) { r -= c; if (r <= 0) return legal.has(u) ? u : null; }
-  return null;
+  R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
+  if (lb && lb.book) {                                               // 1. this exact position was played at this level
+    const e = lb.book.get(posKey(R.getFen()));
+    if (e) { let total = 0; for (const v of e.values()) total += v; let r = Math.random() * total; const ok = new Set(legal.map(x => R.moveUci(x))); for (const [u, c] of e) { r -= c; if (r <= 0 && ok.has(u)) return u; } }
+  }
+  if (lb && lb.feats && lb.feats.size) {                             // 2. play a move of the kind this level chooses
+    const ws = legal.map(x => { R.loadGame(g.start, g.moves); const fe = lb.feats.get(moveFeat(x)); return fe ? (fe[0] + 0.2) / (fe[1] + 1) : 0.05; });
+    let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
+    for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } }
+  }
+  R.loadGame(g.start, g.moves); return R.moveUci(legal[Math.floor(Math.random() * legal.length)]);   // 3. knows nothing yet
 }
 // Learning bots' own ratings, shared by everyone in botstats/{botId}. They start at their listed Elo and move with
 // every rated game they play in the online queue (Glicko-2, like a person). Whatever rating they hold is also the
@@ -1337,6 +1354,64 @@ function queueBotFallback() {
   newGame({ bot, tc, me: Math.random() < .5 ? "w" : "b", rated: true });
   return true;
 }
+// ================= bots play each other =================
+// There's no server, so one online player's browser (the one with the lowest id among everyone online) hosts the
+// bot-vs-bot games: up to two at a time, 3+0, all rated for the bots. Each bot moves only from what it has learned.
+// Games are written to botgames/{id} so anyone can watch, saved to the corpus (so the bots learn from each other too),
+// and both bots' ratings move like a person's. If the host leaves, the next player online takes over.
+const BB = { games: {}, live: {}, timer: null };
+function isBotHost() {
+  if (Store.mode !== "cloud" || !ON.ready || !Store.uid) return false;
+  const t = Date.now() - 60000, ids = (ON.lobby || []).filter(c => c && c.at > t && c.uid).map(c => c.uid).concat([Store.uid]);
+  return ids.sort()[0] === Store.uid;
+}
+function rateBots(wb, bb, score) {   // score for white
+  const a = LBS[wb.id] && LBS[wb.id].r ? LBS[wb.id] : Object.assign(newRating(wb.elo), { n: 0 }), b = LBS[bb.id] && LBS[bb.id].r ? LBS[bb.id] : Object.assign(newRating(bb.elo), { n: 0 });
+  const upd = (bot, cur, opp, sc) => { const nr = glicko(Object.assign({ vol: 0.06 }, cur), { r: opp.r, rd: Math.max(45, opp.rd || 200) }, sc, Date.now()); const r = Math.max(100, Math.min(3300, cur.r + Math.max(-60, Math.min(60, nr.r - cur.r)))); const k = sc === 1 ? "w" : sc === 0 ? "l" : "d";
+    const d = { r: Math.round(r), rd: Math.round(nr.rd), vol: nr.vol, n: (cur.n || 0) + 1, w: (cur.w || 0) + (k === "w"), d: (cur.d || 0) + (k === "d"), l: (cur.l || 0) + (k === "l"), last: Date.now(), base: bot.elo };
+    LBS[bot.id] = d; FB.setDoc(FB.doc(FB.db, "botstats", bot.id), d).catch(() => {}); };
+  upd(wb, a, b, score); upd(bb, b, a, 1 - score);
+}
+function startBotGame() {
+  const busy = new Set(Object.values(BB.games).flatMap(x => [x.w.id, x.b.id]));
+  const free = BOTS.filter(b => b.learner && !busy.has(b.id)).map(b => Object.assign({}, b, { elo: learnerElo(b) }));
+  if (free.length < 2) return;
+  free.sort(() => Math.random() - .5); const a = free[0]; free.sort((x, y) => Math.abs(x.elo - a.elo) - Math.abs(y.elo - a.elo)); const b = free.find(x => x.id !== a.id);
+  const [w, bk] = Math.random() < .5 ? [a, b] : [b, a], id = "bb" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const gm = { id, w, b: bk, moves: [], clk: { w: 180000, b: 180000 }, created: Date.now() }; BB.games[id] = gm; pubBotGame(gm); setTimeout(() => stepBotGame(id), 2000);
+}
+function pubBotGame(gm, res) {
+  const W = "bot:" + gm.w.id, Bk = "bot:" + gm.b.id;
+  FB.setDoc(FB.doc(FB.db, "botgames", gm.id), { kind: "botbot", host: Store.uid, white: W, black: Bk, names: { [W]: gm.w.name + " (bot)", [Bk]: gm.b.name + " (bot)" }, ratings: { [W]: { r: gm.w.elo }, [Bk]: { r: gm.b.elo } }, tc: { b: 180, i: 0 }, cat: "blitz", moves: gm.moves.slice(), clk: gm.clk, status: res ? "done" : "active", res: res || null, casual: false, at: Date.now(), created: gm.created }).catch(e => console.warn("botgame", e && e.code));
+}
+async function stepBotGame(id) {
+  const gm = BB.games[id]; if (!gm) return;
+  if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
+  const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
+  const lb = await loadLearnBook(bot.elo).catch(() => null);
+  const u = learnedMove({ start: START, moves: gm.moves }, lb);
+  const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
+  if (!BB.games[id]) return;
+  gm.clk[side] -= Date.now() - t0; (gm.mt = gm.mt || []).push(Date.now() - t0);
+  let res = null;
+  if (gm.clk[side] <= 0) res = { winner: side === "w" ? "b" : "w", reason: "timeout" };
+  else if (u) { gm.moves.push(u); R.loadGame(START, gm.moves); const st = R.status(); if (st === "checkmate") res = { winner: side, reason: "checkmate" }; else if (st) res = { winner: null, reason: st }; else if (gm.moves.length >= 240) res = { winner: null, reason: "move limit" }; }
+  else res = { winner: null, reason: "stalemate" };
+  pubBotGame(gm, res);
+  if (!res) { setTimeout(() => stepBotGame(id), 0); return; }
+  delete BB.games[id];
+  rateBots(gm.w, gm.b, res.winner === "w" ? 1 : res.winner === "b" ? 0 : .5);
+  if (gm.moves.length >= 8) FB.setDoc(FB.doc(FB.db, "corpus", "bb_" + id), { by: Store.uid, m: gm.moves.slice(0, 160).join(" "), t: (gm.mt || []).slice(0, 160).map(x => Math.round(x / 100)).join(" "), tb: 180, w: gm.w.elo, b: gm.b.elo, bw: learnBand(gm.w.elo), bb: learnBand(gm.b.elo), human: "wb", online: true, bots: true, res: res.winner || "d", at: Date.now() }).catch(() => {});
+}
+function initBotGames() {
+  if (Store.mode !== "cloud") return;
+  FB.onSnapshot(FB.query(FB.collection(FB.db, "botgames"), FB.where("status", "==", "active")), s => {
+    BB.live = {}; const t = Date.now() - 45000; s.docs.forEach(d => { const x = d.data(); if (x && x.at > t) BB.live[d.id] = x; });
+    const ll = $("#livelist"); if (ll) { ll.innerHTML = liveGamesHtml(); bindWatch(); } const ol = $("#onlist"); if (ol && S.route === "play" && !G) ol.innerHTML = onlineListHtml();
+  }, e => console.warn("botgames", e && e.code));
+  clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost() && Object.keys(BB.games).length < 2) startBotGame(); }, 5000);
+}
+function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white === "bot:" + b.id || x.black === "bot:" + b.id) { const o = x.white === "bot:" + b.id ? x.black : x.white; return "Playing " + String((x.names || {})[o] || "a bot").replace(" (bot)", "") + " · watch in Live games"; } } return "Looking for a game"; }
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
@@ -1406,6 +1481,7 @@ function applyMove(u, byBot) {
   const g = G; R.loadGame(g.start, g.moves); const m = R.parseUci(u); if (!m) return false;
   const mover = turnOf(g), isCap = !!R.pieceAt(R.mTo(m)) || ((R.pieceAt(R.mFrom(m)) & 7) === 1 && (R.mFrom(m) & 7) !== (R.mTo(m) & 7));
   const san = R.moveSan(m); R.makeMove(m); g.moves.push(u); g.sans.push(san);
+  { const tn = Date.now(); g.mt = g.mt || []; g.mt.push(g.lastMoveAt ? tn - g.lastMoveAt : 0); g.lastMoveAt = tn; }
   if (!g.online) setTimeout(() => { if (G === g && !g.over) pubLive(g); }, 0);
   const t = now();
   if (g.started) { g.clock[mover] = Math.max(0, g.clock[mover] - (t - g.turnStart)); if (g.tc.d) g.clock[mover] = g.tc.d * 864e5; else g.clock[mover] += g.tc.i * 1000; }
@@ -1438,9 +1514,8 @@ async function botTurn() {
   const t0 = now(); let res;
   if (g.bot.learner) {   // play what people near this rating played here, if anyone has
     const lb = await loadLearnBook(g.bot.elo).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
-    if (lb && lb.style) { g.bot.style = lb.style; msg.style = lb.style; }   // play in the style that level actually plays
-    const u = learnedMove(g, lb);
-    if (u) { const wait = humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
+    const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
+    if (u) { const ld = g.tc.d ? null : learnedDelay(lb, g.moves.length, g.tc.b, clk), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
   try { res = await Eng.call(msg); } catch (e) { console.error(e); toast("The engine hit a problem; retrying."); await sleep(500); if (G === g && g.token === tok) botTurn(); return; }
   if (G !== g || g.over || g.token !== tok) return;
