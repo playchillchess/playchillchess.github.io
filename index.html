@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from every one of Jim's games (85% Lichess, 15% Chess.com), newest games counting most: the kinds of moves he picks, his openings, how deep and how long he thinks, and how often and how he goes wrong. Never copies his moves. 95% his current play, 5% learning from its own losses at his real learning rate." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned only from Jim's games with 80%+ accuracy (85% Lichess, 15% Chess.com), newest games counting most: the kinds of moves he picks, his openings, how deep and how long he thinks, and how often and how he goes wrong. Never copies his moves. 95% his current play, 5% learning from its own losses at his real learning rate." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1550,22 +1550,23 @@ function pbDeserialize(t) { const c = JSON.parse(t); if (!c || c.v !== 11) retur
 async function loadPlayerBook(bot) {
   const id = bot.id, P = PB[id];
   if (P && P.ready) return P; if (P && P.loading) return P.loading;
-  const ck = "cc.pb." + id; let L = null; try { L = pbDeserialize(localStorage.getItem(ck) || "null"); } catch (e) {}
+  const ck = "cc.pb80." + id; let L = null; try { L = pbDeserialize(localStorage.getItem(ck) || "null"); } catch (e) {}
   PB[id] = { loading: (async () => {
     if (!L) {
-      toast(bot.name + " is studying all of Jim's games… (first time only, about a minute)", 9000);
+      toast(bot.name + " is studying Jim's games with 80%+ accuracy… (first time only, about a minute)", 9000);
       const games = [];
       if (bot.lichess) try {
-        const user = bot.lichess.toLowerCase(), r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true`, { headers: { Accept: "application/x-ndjson" } });
+        const user = bot.lichess.toLowerCase(), r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true&accuracy=true`, { headers: { Accept: "application/x-ndjson" } });
         for (const line of (await r.text()).split("\n")) { let gj; try { gj = JSON.parse(line); } catch (e) { continue; }
           if (!gj.moves || gj.variant !== "standard" || gj.initialFen) continue;
           const me = ((gj.players.white.user || {}).id || "") === user ? "w" : ((gj.players.black.user || {}).id || "") === user ? "b" : null; if (!me) continue;
+          const acc = ((gj.players[me === "w" ? "white" : "black"] || {}).analysis || {}).accuracy; if (!(acc >= 80)) continue;   // only his games with 80%+ accuracy
           games.push({ src: "lc", ts: gj.createdAt || 0, sans: gj.moves.split(" "), me, clocks: (gj.clocks || []).map(c => c * 10), base: gj.clock ? gj.clock.initial : 0, inc: gj.clock ? gj.clock.increment : 0 }); }
       } catch (e) { console.warn("lichess games unavailable", e); }
       if (bot.chesscom) try {
         const user = bot.chesscom.toLowerCase(), arch = (await (await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`)).json()).archives || [];
         for (const url of arch) { const list = ((await (await fetch(url)).json()).games || []);
-          for (const gm of list) { if (gm.rules && gm.rules !== "chess") continue; const pg = gm.pgn && pbParsePgn(gm.pgn, user); if (pg) games.push(Object.assign(pg, { src: "cc", ts: (gm.end_time || 0) * 1000 })); } }
+          for (const gm of list) { if (gm.rules && gm.rules !== "chess") continue; const pg = gm.pgn && pbParsePgn(gm.pgn, user); const acc = pg && gm.accuracies && gm.accuracies[pg.me === "w" ? "white" : "black"]; if (pg && acc >= 80) games.push(Object.assign(pg, { src: "cc", ts: (gm.end_time || 0) * 1000 })); } }
       } catch (e) { console.warn("chess.com games unavailable", e); }
       games.sort((a, b) => a.ts - b.ts);
       const n = games.length, nL = games.filter(x => x.src === "lc").length || 1, nC = games.filter(x => x.src === "cc").length || 1, both = games.some(x => x.src === "lc") && games.some(x => x.src === "cc");
@@ -1574,7 +1575,7 @@ async function loadPlayerBook(bot) {
       const rec = [], ear = [];
       for (let gi = 0; gi < n; gi++) {
         const age = n > 1 ? gi / (n - 1) : 1, w = srcW(games[gi].src) * (0.5 + 2.5 * age * age);   // newest games count 3x, oldest 0.5x: his current style leads
-        const recent = gi >= n * 0.6, early = gi < 100 && n > 200;
+        const recent = gi >= n * 0.4, early = gi < Math.min(100, n * 0.3) && n >= 40;
         for (const k of pbLearnGame(L, games[gi], w, recent, early)) if (Math.random() < 0.15) (k.recent ? rec : ear).push(k);
         L.games++; if (gi % 5 === 4) await new Promise(r => setTimeout(r, 0));
       }
