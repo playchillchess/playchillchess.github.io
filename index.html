@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", winsOnly: true, tag: "Style bot", col: "#7fd1ae", blurb: "Learned from all of Jim's Lichess and Chess.com wins plus about 28% of his losses: the kinds of moves he picks, how deep he thinks and how long he takes in each stage. Never copies his moves." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from every one of Jim's games (85% Lichess, 15% Chess.com): the kinds of moves he picks, how deep he thinks and how long he takes in each stage. Never copies his moves." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1449,8 +1449,17 @@ function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white 
 const PB = {};
 // Which games Jim - Bot learns from: every win, plus a fixed ~28% of losses (same games every time, picked by a hash
 // of the game id), no draws.
+// Blend the two sites: Lichess counts for 85% of what Jim - Bot learns, Chess.com for 15%, however many games each has.
+function pbMerge(L) {
+  const W = { lc: 0.85, cc: 0.15 }, have = ["lc", "cc"].filter(k => L[k] && L[k].feats.size);
+  const tot = k => { let t = 0; for (const v of L[k].feats.values()) t += v[1]; return t || 1; };
+  const share = k => (have.length === 1 ? 1 : W[k]);
+  const feats = new Map(); for (const k of have) { const f = share(k) * 100000 / tot(k); for (const [fk, [c, a]] of L[k].feats) { const e = feats.get(fk) || [0, 0]; e[0] += c * f; e[1] += a * f; feats.set(fk, e); } }
+  const blend3 = key => { let out = null; for (const k of ["lc", "cc"]) { const x = L[k] && L[k][key]; if (!x) continue; const n = x.reduce((a, r) => a + r[0] + (key === "depth" ? r[1] + r[2] : 0), 0) || 1, f = (have.length === 1 || !L.lc[key] || !L.cc[key] ? 1 : W[k]) * 1000 / n; out = out || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; for (let p = 0; p < 3; p++) for (let j = 0; j < 3; j++) out[p][j] += x[p][j] * f; } return out; };
+  L.feats = feats; L.time = blend3("time"); L.depth = blend3("depth"); L.games = (L.lc.games || 0) + (L.cc.games || 0);
+}
 function pbKeep(kind, id) { if (kind === "win") return true; if (kind !== "loss") return false; let h = 0; for (const c of String(id || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 100 < 28; }
-function pbLearnGame(L, sans, me, clocks, base, inc) {
+function pbLearnGame(L, sans, me, clocks, base, inc) {   // L = one source bucket { feats, time, games }
   R.loadGame(START, []); L.games++; const keep = [];
   for (let i = 0; i < sans.length; i++) {
     const legal = R.legalMoves(), want = sans[i].replace(/[+#!?]/g, "");
@@ -1459,15 +1468,15 @@ function pbLearnGame(L, sans, me, clocks, base, inc) {
       for (const x of legal) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (R.moveUci(x) === R.moveUci(m)) fe[0]++; L.feats.set(fk, fe); }
       if (base > 0 && i >= 2 && clocks[i] != null && clocks[i - 2] != null) { const spent = clocks[i - 2] - clocks[i] + inc * 1000, f = spent / (base * 1000);
         if (f > 0) { L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
-      if (i >= 8) keep.push([sans.slice(0, i), R.moveUci(m), i]);
+      if (i >= 8) keep.push([sans.slice(0, i), R.moveUci(m), i, L]);
     }
     R.makeMove(m);
   }
   return keep;
 }
 async function pbEstimateDepth(L, samples) {   // how deep the player looks, per stage of the game
-  L.depth = L.depth || [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  for (const [pre, uci, i] of samples) {
+  for (const [pre, uci, i, B] of samples) {
+    const L = B; L.depth = L.depth || [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
     R.loadGame(START, []); let ok = true; for (const sn of pre) { const want = sn.replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) { ok = false; break; } R.makeMove(m); } if (!ok) continue;
     const legal = R.legalMoves(), k = legal.findIndex(x => R.moveUci(x) === uci); if (k < 0 || legal.length < 2) continue;
     let deepest = 0; for (const d of [1, 2, 3]) { const sc = rootScores(legal, d), best = Math.max(...sc); if (sc[k] >= best - 50) deepest = d; }
@@ -1488,10 +1497,11 @@ async function loadPlayerBook(bot) {
   const id = bot.id, P = PB[id];
   if (P && P.ready && Date.now() - P.at < 3600000) return P; if (P && P.loading) return P.loading;
   const ck = "cc.pb." + id; let L;
-  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 4) L = Object.assign(c, { feats: new Map(c.feats) }); } catch (e) {}
-  if (!L) L = { v: 4, feats: new Map(), time: null, depth: null, games: 0, lcSince: 0, ccDone: [] };
+  const bucket = b => ({ feats: new Map((b && b.feats) || []), time: (b && b.time) || null, depth: (b && b.depth) || null, games: (b && b.games) || 0 });
+  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 5) L = Object.assign(c, { lc: bucket(c.lc), cc: bucket(c.cc) }); } catch (e) {}
+  if (!L) L = { v: 5, lc: bucket(), cc: bucket(), lcSince: 0, ccDone: [] };
   PB[id] = Object.assign(P || {}, { loading: (async () => {
-    if (!L.games) toast(bot.name + " is learning from all of your Lichess and Chess.com games… (first time only, about a minute)", 8000);
+    if (!(L.lc.games + L.cc.games)) toast(bot.name + " is learning from all of your Lichess and Chess.com games… (first time only, about a minute)", 8000);
     const samples = [];
     if (bot.lichess) try {
       const user = bot.lichess.toLowerCase();
@@ -1502,9 +1512,8 @@ async function loadPlayerBook(bot) {
         L.lcSince = Math.max(L.lcSince, gj.createdAt || 0);
         if (!gj.moves || gj.variant !== "standard" || gj.initialFen) continue;
         const me = ((gj.players.white.user || {}).id || "") === user ? "w" : ((gj.players.black.user || {}).id || "") === user ? "b" : null; if (!me) continue;
-        if (bot.winsOnly && !pbKeep(gj.winner === (me === "w" ? "white" : "black") ? "win" : gj.winner ? "loss" : "draw", gj.id)) continue;
         const clocks = (gj.clocks || []).map(c => c * 10);
-        samples.push(...pbLearnGame(L, gj.moves.split(" "), me, clocks, gj.clock ? gj.clock.initial : 0, gj.clock ? gj.clock.increment : 0).filter(() => Math.random() < 0.12));
+        samples.push(...pbLearnGame(L.lc, gj.moves.split(" "), me, clocks, gj.clock ? gj.clock.initial : 0, gj.clock ? gj.clock.increment : 0).filter(() => Math.random() < 0.12));
         if (++n % 5 === 0) await new Promise(r => setTimeout(r, 0));
       }
     } catch (e) { console.warn("lichess games unavailable", e); }
@@ -1517,15 +1526,15 @@ async function loadPlayerBook(bot) {
         for (const gm of games) {
           if (gm.rules && gm.rules !== "chess") continue; const key = gm.url || gm.uuid; L.ccSeen = L.ccSeen || []; if (key && L.ccSeen.includes(key)) continue; if (key) L.ccSeen.push(key);
           const pg = gm.pgn && pbParsePgn(gm.pgn, user); if (!pg) continue;
-          if (bot.winsOnly && !pbKeep(pg.result === (pg.me === "w" ? "1-0" : "0-1") ? "win" : pg.result === (pg.me === "w" ? "0-1" : "1-0") ? "loss" : "draw", key)) continue;
-          samples.push(...pbLearnGame(L, pg.sans, pg.me, pg.clocks, pg.base, pg.inc).filter(() => Math.random() < 0.12));
+          samples.push(...pbLearnGame(L.cc, pg.sans, pg.me, pg.clocks, pg.base, pg.inc).filter(() => Math.random() < 0.12));
           if (++n % 5 === 0) await new Promise(r => setTimeout(r, 0));
         }
         if (url !== cur && !L.ccDone.includes(url)) L.ccDone.push(url);
       }
       L.ccSeen = (L.ccSeen || []).slice(-3000);
     } catch (e) { console.warn("chess.com games unavailable", e); }
-    const save = () => { try { localStorage.setItem(ck, JSON.stringify(Object.assign({}, L, { feats: [...L.feats], loading: undefined }))); } catch (e) {} };
+    const ser = b => ({ feats: [...b.feats], time: b.time, depth: b.depth, games: b.games });
+    const save = () => { pbMerge(L); try { localStorage.setItem(ck, JSON.stringify({ v: 5, lc: ser(L.lc), cc: ser(L.cc), lcSince: L.lcSince, ccDone: L.ccDone, ccSeen: L.ccSeen })); } catch (e) {} };
     save(); PB[id] = Object.assign(L, { ready: true, at: Date.now() });
     // depth estimate runs afterwards in the background (capped so it stays light), then is saved too
     samples.sort(() => Math.random() - .5); pbEstimateDepth(L, samples.slice(0, 400)).then(save).catch(() => {});
