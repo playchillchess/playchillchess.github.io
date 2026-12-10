@@ -1336,7 +1336,19 @@ function learnedDelay(lb, ply, baseSec, left) {
 const PV = [0, 100, 300, 320, 500, 900, 0];
 function depthRange(elo) { const lo = Math.max(1, Math.min(4, Math.floor((elo - 400) / 600) + 1)), hi = Math.max(lo, Math.min(5, Math.floor((elo - 100) / 500) + 1)); return [lo, hi]; }
 function pickDepth(elo) { const [lo, hi] = depthRange(elo); return lo + Math.floor(Math.random() * (hi - lo + 1)); }
-function matFor(white) { let v = 0; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (p) v += (p & 8 ? -1 : 1) * PV[p & 7]; } return white ? v : -v; }
+// Basic board sense for Jim - Bot only (no engine): pieces off the back rank and toward the centre, centre pawns
+// forward, edge pawns and rim knights slightly worse, king tucked away in the opening and middlegame.
+let BS_POS = false;
+function posTerm(p, r, f) {
+  const pc = p & 7, w = !(p & 8), rr = w ? r : 7 - r, cd = Math.max(Math.abs(f - 3.5), Math.abs(r - 3.5));
+  if (pc === 2) return 30 - cd * 10 - (f === 0 || f === 7 ? 15 : 0) - (rr === 0 ? 10 : 0);
+  if (pc === 3) return 15 - cd * 5 - (rr === 0 ? 15 : 0);
+  if (pc === 1) return (f >= 2 && f <= 5 ? rr * 5 : (f === 0 || f === 7) ? -rr * 3 : rr * 2);
+  if (pc === 6) return rr === 0 && (f <= 2 || f >= 6) ? 25 : rr === 0 ? 0 : -15 * rr;
+  if (pc === 5) return rr === 0 ? 0 : -6;
+  return 0;
+}
+function matFor(white) { let v = 0; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (p) v += (p & 8 ? -1 : 1) * (PV[p & 7] + (BS_POS ? posTerm(p, r, f) : 0)); } return white ? v : -v; }
 // At the end of a line, keep playing out captures until things are quiet (quiescence), so a capture isn't judged
 // without the recapture that follows. Without this, normal moves looked like blunders next to "free" captures.
 function bsQuiet(alpha, beta, st, qd) {
@@ -1450,7 +1462,7 @@ async function stepBotGame(id) {
   if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
   const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
   const lb = await bookFor(bot).catch(() => null);
-  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; if (lb && lb.jim) gv.synBest = await jimSyn(gv); const u = learnedMove(gv, lb, bot.elo);
+  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; const u = learnedMove(gv, lb, bot.elo);
   const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
   if (!BB.games[id]) return;
   gm.clk[side] -= Date.now() - t0; (gm.mt = gm.mt || []).push(Date.now() - t0);
@@ -1603,9 +1615,6 @@ function pbRemember(bot, kinds, lost) {   // after a game: the mistake kinds it 
   if (!kinds || !kinds.length || !lost) return; const l = pbLessons(bot.id); for (const k of kinds) l[k] = (l[k] || 0) + 1;
   try { localStorage.setItem("cc.pblessons." + bot.id, JSON.stringify(l)); } catch (e) {}
 }
-// Synapse's honest opinion of the position: when Jim plays a GOOD move (as often as he does in his accurate games), it's
-// a move Synapse also likes, not a random "safe" pawn push. His style decides only among his inaccuracies and mistakes.
-async function jimSyn(g) { try { const r = await Eng.call({ cmd: "eval", fen: g.start, moves: g.moves.slice(), time: 300 }); return r && r.best || null; } catch (e) { return null; } }
 function jimMove(g, lb, eloIn) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   const ply = g.moves.length, st = pbStage(ply), ph = ply < 20 ? 0 : ply < 60 ? 1 : 2;
@@ -1616,13 +1625,12 @@ function jimMove(g, lb, eloIn) {
   const elo = eloIn || (g.bot && g.bot.elo) || 1200, dh = lb.depth && lb.depth[ph];
   let depth = pickDepth(elo); if (dh) { const t = dh[0] + dh[1] + dh[2]; if (t >= 30) { let r = Math.random() * t; depth = r < dh[0] ? 1 : r < dh[0] + dh[1] ? 2 : 3; } }   // as deep as he thinks at this stage
   depth = Math.max(2, depth);   // always sees what comes back after a capture
-  R.loadGame(g.start, g.moves); const sc = rootScores(legal, depth), best = Math.max(...sc);
+  R.loadGame(g.start, g.moves); BS_POS = true; let sc; try { sc = rootScores(legal, depth); } finally { BS_POS = false; } const best = Math.max(...sc);
   if (best > 90000) { R.loadGame(g.start, g.moves); return R.moveUci(legal[sc.indexOf(best)]); }   // a mate it can see
   const losses = sc.map(v => best - v);
   // how good this move should be: drawn from how often HE plays good moves, inaccuracies, mistakes and blunders at this stage
   let bin = 0; const lp = lb.loss && lb.loss[ph], ln = lp ? lp.reduce((a, b) => a + b, 0) : 0;
   if (ln >= 30) { let r = Math.random() * ln; for (bin = 0; bin < 5; bin++) { r -= lp[bin]; if (r <= 0) break; } } else bin = Math.random() < 0.85 ? 0 : 1;
-  if (bin === 0 && Math.random() < 0.75 && g.synBest && legal.some(x => R.moveUci(x) === g.synBest)) { const sb = g.synBest; g.synBest = null; R.loadGame(g.start, g.moves); return sb; }   // a good move = Synapse's move
   let pool = []; for (let d = 0; d < 6 && !pool.length; d++) for (const bb of [bin - d, bin + d]) { if (bb < 0 || bb > 5) continue; legal.forEach((x, k) => { if (lossBin(losses[k]) === bb) pool.push(k); }); if (pool.length) break; }
   const bad = LOSS_EDGES[lossBin(losses[pool[0]])] >= 150;
   const ws = pool.map(k => { R.loadGame(g.start, g.moves); const x = legal[k];
@@ -1737,7 +1745,6 @@ async function botTurn() {
   const t0 = now(); let res;
   if (g.bot.learner) {   // play what people near this rating played here, if anyone has
     const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
-    if (lb && lb.jim) { g.synBest = await jimSyn(g); if (G !== g || g.over || g.token !== tok) return; }
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
     if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
