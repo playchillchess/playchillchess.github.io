@@ -1221,7 +1221,7 @@ function sendChat(text) {
 // ================= learning bots =================
 // Every finished game on ChillChess (bot or online, with at least 8 plies) goes into a shared "corpus".
 // The five learning bots know ONLY what they learn from games saved here (people's and other bots'): never Synapse.
-// They aren't trying to get better: they copy how players at their current rating play. Win rated games and their
+// They don't copy anyone's moves and aren't trying to get better: they play in the style of their current rating. Win rated games and their
 // rating climbs, so they start copying stronger players; lose and they slide down to copy weaker ones.
 const LEARN = { book: {}, loading: {} };
 const learnBand = e => Math.round((+e || 1500) / 100);
@@ -1240,12 +1240,10 @@ function saveCorpus(g, winner, reason) {
   FB.setDoc(FB.doc(FB.db, "corpus", id), d).catch(e => console.warn("corpus save skipped", e && e.code));
 }
 // A bot rated ~1200 reads EVERY saved ChillChess game where a side was rated near 1200 (people and bots), and learns:
-//  - moves: every position those players reached in the whole game (opening, middlegame, endgame, by board position,
-//    so transpositions count), with how often each move was chosen there;
-//  - playstyle: how often that level captures, gives check, castles early, brings the queen out early and trades,
-//    which picks the closest Synapse style (attacker, defender, materialist, gambiteer, positional, grinder);
-//  - in new positions: how often that level picks each kind of move (captures, checks, castling, retreats, and moves
-//    that leave the piece hanging), so blunder rate and tactical habits come from real games at that level too.
+//  - playstyle only (no move copying): for every move those players made, what kind of move it was versus what
+//    kinds were available — piece, capture, check, castle, forward/back, and whether it left the piece hanging —
+//    so the bot picks moves the way that level picks them, including its blunder rate and tactical habits;
+//  - time use: how much of the clock that level spends per move in the opening, middlegame and endgame.
 // The book refreshes every 10 seconds (only new games are read), so each new game feeds in right away.
 const posKey = fen => fen.split(" ").slice(0, 4).join(" ");
 const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 10, queen out by move 5, pawn moves
@@ -1279,7 +1277,6 @@ function buildLearnBook(key) {
             const side = i % 2 ? "b" : "w", m = R.parseUci(mv[i]); if (!m) break;
             if (ok[side]) {
               for (const x of R.legalMoves()) { const fk = moveFeat(x); const fe = L.feats.get(fk) || [0, 0]; fe[1]++; if (R.moveUci(x) === mv[i]) fe[0]++; L.feats.set(fk, fe); }
-              const k = posKey(R.getFen()); let e = L.book.get(k); if (!e) { e = new Map(); L.book.set(k, e); } e.set(mv[i], (e.get(mv[i]) || 0) + 1);
             }
             R.makeMove(m);
           }
@@ -1310,11 +1307,9 @@ function learnedDelay(lb, ply, baseSec, left) {
 }
 function learnedMove(g, lb) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
-  if (lb && lb.book) {                                               // 1. this exact position was played at this level
-    const e = lb.book.get(posKey(R.getFen()));
-    if (e) { let total = 0; for (const v of e.values()) total += v; let r = Math.random() * total; const ok = new Set(legal.map(x => R.moveUci(x))); for (const [u, c] of e) { r -= c; if (r <= 0 && ok.has(u)) return u; } }
-  }
-  if (lb && lb.feats && lb.feats.size) {                             // 2. play a move of the kind this level chooses
+  // No copying of specific moves: the bot plays in the STYLE of its rating, i.e. it picks the kind of move that
+  // players at that rating pick (how often they capture, check, castle, retreat, push, or leave pieces hanging).
+  if (lb && lb.feats && lb.feats.size) {
     const ws = legal.map(x => { R.loadGame(g.start, g.moves); const fe = lb.feats.get(moveFeat(x)); return fe ? (fe[0] + 0.2) / (fe[1] + 1) : 0.05; });
     let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
     for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } }
