@@ -1309,12 +1309,25 @@ function countFeats(map, legal, chosen) {
   for (const x of legal) { const full = moveFeat(x), coarse = full.split("|")[0], hit = R.moveUci(x) === chosen;
     for (const k of [full, coarse]) { const fe = map.get(k) || [0, 0]; fe[1]++; if (hit) fe[0]++; map.set(k, fe); } }
 }
+function playerW(lb, x, ctx, white) {   // a real player's bot: situation-aware move kind × how much he likes that square for that piece
+  const full = moveFeat(x), a = lb.cfeats && lb.cfeats.get(ctx + "#" + full), b = lb.cfeats && lb.cfeats.get(ctx + "#" + full.split("|")[0]);
+  let w = a && a[1] >= 15 ? (a[0] + 0.2) / (a[1] + 1) : b && b[1] >= 15 ? (b[0] + 0.2) / (b[1] + 1) : featW(lb.feats, x);
+  const q = lb.sq && lb.sq.get((R.pieceAt(R.mFrom(x)) & 7) + ":" + relSq(R.mTo(x), white)); if (q && q[1] >= 10) w *= Math.pow((q[0] + 0.3) / (q[1] + 1) * 8, 0.7);
+  return w;
+}
 function featW(map, x) {   // how likely this player is to pick a move like x (fine detail when there's enough data)
   const full = moveFeat(x), f1 = map.get(full); if (f1 && f1[1] >= 20) return (f1[0] + 0.2) / (f1[1] + 1);
   const f2 = map.get(full.split("|")[0]); return f2 ? (f2[0] + 0.2) / (f2[1] + 1) : 0.05;
 }
 // How long this level thinks: a log-normal draw from the learned share of the starting clock per move for this
 // phase, applied to this game's base time and capped by what's left. Unknown yet → null (use the usual human delay).
+function playerDelay(lb, g, u, baseSec, left) {   // forced move / recapture / normal, per stage, from his clocks
+  if (!lb || !lb.time2 || !baseSec) return null; R.loadGame(g.start, g.moves); const n = R.legalMoves().length;
+  let recap = false; if (g.moves.length) { R.loadGame(g.start, g.moves.slice(0, -1)); const lm = R.parseUci(g.moves[g.moves.length - 1]); const wasCap = !!(lm && R.pieceAt(R.mTo(lm))); R.loadGame(g.start, g.moves); const mm = R.parseUci(u); recap = wasCap && !!(mm && R.pieceAt(R.mTo(mm))); }
+  const cat = n === 1 ? 0 : recap ? 1 : 2, ph = g.moves.length < 20 ? 0 : g.moves.length < 60 ? 1 : 2, c = lb.time2[cat][ph]; if (!c || c[0] < 8) return null;
+  const mu = c[1] / c[0], sd = Math.sqrt(Math.max(0.01, c[2] / c[0] - mu * mu)), z = Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
+  const ms = Math.exp(mu + sd * z) * baseSec * 1000; return Math.max(150, Math.min(ms, (left || ms) * 0.3, 60000));
+}
 function learnedDelay(lb, ply, baseSec, left) {
   if (!lb || !lb.time || !baseSec) return null; const ph = ply < 20 ? 0 : ply < 60 ? 1 : 2, c = lb.time[ph]; if (!c || c[0] < 15) return null;
   const mu = c[1] / c[0], sd = Math.sqrt(Math.max(0.01, c[2] / c[0] - mu * mu)), z = Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
@@ -1363,7 +1376,9 @@ function learnedMove(g, lb, eloIn) {
       const losses = sc.map(v => best - v);
       let pool = []; for (let d = 0; d < 6 && !pool.length; d++) for (const bb of [bin - d, bin + d]) { if (bb < 0 || bb > 5) continue; legal.forEach((x, k) => { if (lossBin(losses[k]) === bb) pool.push(k); }); if (pool.length) break; }
       const bad = LOSS_EDGES[bin] >= 150;
-      const ws = pool.map(k => { R.loadGame(g.start, g.moves); let w = featW(lb.feats, legal[k]); if (bad && lb.bfeats && lb.bfeats.size) w *= featW(lb.bfeats, legal[k]) * 5; return w; });   // what would Jim do here?
+      R.loadGame(g.start, g.moves); const white = g.moves.length % 2 === 0, lastCap = (() => { if (!g.moves.length) return false; R.loadGame(g.start, g.moves.slice(0, -1)); const lm = R.parseUci(g.moves[g.moves.length - 1]); return !!(lm && R.pieceAt(R.mTo(lm))); })();
+      R.loadGame(g.start, g.moves); const ctx = pbCtx(g.moves.length, white, lastCap);
+      const ws = pool.map(k => { R.loadGame(g.start, g.moves); let w = lb.cfeats ? playerW(lb, legal[k], ctx, white) : featW(lb.feats, legal[k]); if (bad && lb.bfeats && lb.bfeats.size) w *= featW(lb.bfeats, legal[k]) * 5; return w; });   // what would Jim do here?
       let tot = ws.reduce((a, b) => a + b, 0), rr = Math.random() * tot;
       for (let j = 0; j < pool.length; j++) { rr -= ws[j]; if (rr <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[pool[j]]); } }
     }
@@ -1489,23 +1504,34 @@ function pbMerge(L) {
   L.feats = feats; L.time = blend3("time"); L.depth = blend3("depth"); L.games = (L.lc.games || 0) + (L.cc.games || 0);
   const blendMap = (key, inner) => { const out = new Map(), hv = ["lc", "cc"].filter(k => L[k] && L[k][key] && L[k][key].size); for (const k of hv) { let t = 0; for (const v of L[k][key].values()) t += inner ? [...v.values()].reduce((a, b) => a + b, 0) : v[1]; const f = (hv.length === 1 ? 1 : W[k]) * 100000 / (t || 1);
     for (const [fk, v] of L[k][key]) { if (inner) { const e = out.get(fk) || new Map(); for (const [u, c] of v) e.set(u, (e.get(u) || 0) + c * f); out.set(fk, e); } else { const e = out.get(fk) || [0, 0]; e[0] += v[0] * f; e[1] += v[1] * f; out.set(fk, e); } } } return out; };
-  L.book = blendMap("book", true); L.bfeats = blendMap("bfeats", false);
+  L.book = blendMap("book", true); L.bfeats = blendMap("bfeats", false); L.cfeats = blendMap("cfeats", false); L.sq = blendMap("sq", false);
+  L.time2 = null; for (const k of ["lc", "cc"]) { const x = L[k] && L[k].time2; if (!x) continue; const f = L.lc.time2 && L.cc.time2 ? W[k] : 1; L.time2 = L.time2 || [0, 1, 2].map(() => [[0, 0, 0], [0, 0, 0], [0, 0, 0]]); for (let c = 0; c < 3; c++) for (let p = 0; p < 3; p++) { const n = x[c][p][0] || 0; if (!n) continue; const s2 = f * 1000 / n; for (let j = 0; j < 3; j++) L.time2[c][p][j] += x[c][p][j] * s2; } }
   L.loss = null; for (const k of ["lc", "cc"]) { const x = L[k] && L[k].loss; if (!x) continue; const n = x.flat().reduce((a, b) => a + b, 0) || 1, f = (L.lc.loss && L.cc.loss ? W[k] : 1) * 1000 / n; L.loss = L.loss || [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]]; for (let p = 0; p < 3; p++) for (let j = 0; j < 6; j++) L.loss[p][j] += x[p][j] * f; }
 }
 function pbKeep(kind, id) { if (kind === "win") return true; if (kind !== "loss") return false; let h = 0; for (const c of String(id || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 100 < 28; }
+// Situation a move is played in: game stage, material (ahead / level / behind), and whether the opponent just captured.
+function pbCtx(ply, whiteToMove, lastCap) { const m = matFor(whiteToMove); return (ply < 20 ? "o" : ply < 60 ? "m" : "e") + (m > 150 ? "+" : m < -150 ? "-" : "=") + (lastCap ? "x" : ""); }
+const relSq = (sq, white) => white ? sq : ((7 - (sq >> 4)) << 4) | (sq & 7);
+function pbCount(map, k, hit) { const fe = map.get(k) || [0, 0]; fe[1]++; if (hit) fe[0]++; map.set(k, fe); }
 function pbLearnGame(L, sans, me, clocks, base, inc) {   // L = one source bucket { feats, time, games }
-  R.loadGame(START, []); L.games++; const keep = [];
+  R.loadGame(START, []); L.games++; const keep = []; let lastCap = false;
+  L.cfeats = L.cfeats || new Map(); L.sq = L.sq || new Map();
   for (let i = 0; i < sans.length; i++) {
     const legal = R.legalMoves(), want = sans[i].replace(/[+#!?]/g, "");
     const m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
     if ((i % 2 ? "b" : "w") === me) {
       countFeats(L.feats, legal, R.moveUci(m));
+      { const white = me === "w", ctx = pbCtx(i, white, lastCap), chosen = R.moveUci(m);   // what he does in THIS kind of situation, and where he puts his pieces
+        for (const x of legal) { const full = moveFeat(x), hit = R.moveUci(x) === chosen; pbCount(L.cfeats, ctx + "#" + full, hit); pbCount(L.cfeats, ctx + "#" + full.split("|")[0], hit);
+          pbCount(L.sq, (R.pieceAt(R.mFrom(x)) & 7) + ":" + relSq(R.mTo(x), white), hit); } }
+      if (base > 0 && i >= 2 && clocks[i] != null && clocks[i - 2] != null) { const spent = clocks[i - 2] - clocks[i] + inc * 1000, f = spent / (base * 1000);   // time by situation: forced, recapture, normal
+        if (f > 0) { const cat = legal.length === 1 ? 0 : lastCap && R.pieceAt(R.mTo(m)) ? 1 : 2, ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time2 = L.time2 || [0, 1, 2].map(() => [[0, 0, 0], [0, 0, 0], [0, 0, 0]]); const c = L.time2[cat][ph]; c[0]++; c[1] += lg; c[2] += lg * lg; } }
       if (i < 24) { L.book = L.book || new Map(); const k = posKey(R.getFen()); let e = L.book.get(k); if (!e) { e = new Map(); L.book.set(k, e); } e.set(R.moveUci(m), (e.get(R.moveUci(m)) || 0) + 1); }   // his own openings
       if (base > 0 && i >= 2 && clocks[i] != null && clocks[i - 2] != null) { const spent = clocks[i - 2] - clocks[i] + inc * 1000, f = spent / (base * 1000);
         if (f > 0) { L.time = L.time || [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; const ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))); L.time[ph][0]++; L.time[ph][1] += lg; L.time[ph][2] += lg * lg; } }
       if (i >= 8) keep.push([sans.slice(0, i), R.moveUci(m), i, L]);
     }
-    R.makeMove(m);
+    lastCap = !!R.pieceAt(R.mTo(m)); R.makeMove(m);
   }
   return keep;
 }
@@ -1536,9 +1562,9 @@ async function loadPlayerBook(bot) {
   const id = bot.id, P = PB[id];
   if (P && P.ready && Date.now() - P.at < 3600000) return P; if (P && P.loading) return P.loading;
   const ck = "cc.pb." + id; let L;
-  const bucket = b => ({ feats: new Map((b && b.feats) || []), time: (b && b.time) || null, depth: (b && b.depth) || null, games: (b && b.games) || 0, loss: (b && b.loss) || null, bfeats: new Map((b && b.bfeats) || []), book: new Map(((b && b.book) || []).map(([k, v]) => [k, new Map(v)])) });
-  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 6) L = Object.assign(c, { lc: bucket(c.lc), cc: bucket(c.cc) }); } catch (e) {}
-  if (!L) L = { v: 6, lc: bucket(), cc: bucket(), lcSince: 0, ccDone: [] };
+  const bucket = b => ({ feats: new Map((b && b.feats) || []), time: (b && b.time) || null, depth: (b && b.depth) || null, games: (b && b.games) || 0, loss: (b && b.loss) || null, bfeats: new Map((b && b.bfeats) || []), cfeats: new Map((b && b.cfeats) || []), sq: new Map((b && b.sq) || []), time2: (b && b.time2) || null, book: new Map(((b && b.book) || []).map(([k, v]) => [k, new Map(v)])) });
+  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.v === 7) L = Object.assign(c, { lc: bucket(c.lc), cc: bucket(c.cc) }); } catch (e) {}
+  if (!L) L = { v: 7, lc: bucket(), cc: bucket(), lcSince: 0, ccDone: [] };
   PB[id] = Object.assign(P || {}, { loading: (async () => {
     if (!(L.lc.games + L.cc.games)) toast(bot.name + " is learning from all of your Lichess and Chess.com games… (first time only, about a minute)", 8000);
     const samples = [];
@@ -1572,8 +1598,8 @@ async function loadPlayerBook(bot) {
       }
       L.ccSeen = (L.ccSeen || []).slice(-3000);
     } catch (e) { console.warn("chess.com games unavailable", e); }
-    const ser = b => ({ feats: [...b.feats], time: b.time, depth: b.depth, games: b.games, loss: b.loss, bfeats: [...(b.bfeats || new Map())], book: [...(b.book || new Map())].map(([k, v]) => [k, [...v]]) });
-    const save = () => { pbMerge(L); try { localStorage.setItem(ck, JSON.stringify({ v: 6, lc: ser(L.lc), cc: ser(L.cc), lcSince: L.lcSince, ccDone: L.ccDone, ccSeen: L.ccSeen })); } catch (e) {} };
+    const ser = b => ({ feats: [...b.feats], time: b.time, depth: b.depth, games: b.games, loss: b.loss, bfeats: [...(b.bfeats || new Map())], cfeats: [...(b.cfeats || new Map())], sq: [...(b.sq || new Map())], time2: b.time2, book: [...(b.book || new Map())].map(([k, v]) => [k, [...v]]) });
+    const save = () => { pbMerge(L); try { localStorage.setItem(ck, JSON.stringify({ v: 7, lc: ser(L.lc), cc: ser(L.cc), lcSince: L.lcSince, ccDone: L.ccDone, ccSeen: L.ccSeen })); } catch (e) {} };
     save(); PB[id] = Object.assign(L, { ready: true, at: Date.now() });
     // depth estimate runs afterwards in the background (capped so it stays light), then is saved too
     samples.sort(() => Math.random() - .5); pbEstimateDepth(L, samples.slice(0, 600)).then(save).catch(() => {});
@@ -1685,7 +1711,7 @@ async function botTurn() {
   if (g.bot.learner) {   // play what people near this rating played here, if anyone has
     const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
-    if (u) { const ld = g.tc.d ? null : learnedDelay(lb, g.moves.length, g.tc.b, clk), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
+    if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
   try { res = await Eng.call(msg); } catch (e) { console.error(e); toast("The engine hit a problem; retrying."); await sleep(500); if (G === g && g.token === tok) botTurn(); return; }
   if (G !== g || g.over || g.token !== tok) return;
