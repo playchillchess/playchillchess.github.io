@@ -1306,16 +1306,42 @@ function learnedDelay(lb, ply, baseSec, left) {
   const mu = c[1] / c[0], sd = Math.sqrt(Math.max(0.01, c[2] / c[0] - mu * mu)), z = Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
   const ms = Math.exp(mu + sd * z) * baseSec * 1000; return Math.max(250, Math.min(ms, (left || ms) * 0.3, 60000));
 }
-function learnedMove(g, lb) {
+// "Board sense" at a given rating: how often a player at that level NOTICES a mate in one, a free piece, a piece
+// they're about to hang, or a mate they're about to allow. Roughly: 600 sees a mate in one ~55% of the time and
+// guards its pieces ~45%, 1400 ~90% / ~80%, 2000+ almost always. Calibrated to typical blunder rates by rating.
+const PV = [0, 100, 300, 320, 500, 900, 0];
+const notice = (elo, lo, hi) => Math.max(0.2, Math.min(0.99, lo + (hi - lo) * (elo - 400) / 1600));
+function moveTactics(m) {   // R is on the position before m
+  const t = R.mTo(m), mover = R.pieceAt(R.mFrom(m)) & 7, gain = PV[R.pieceAt(t) & 7] || 0;
+  R.makeMove(m);
+  if (R.status() === "checkmate") { R.unmakeMove(); return { mate: true, gain, loss: 0, allowsMate: false }; }
+  let loss = 0, allowsMate = false;
+  for (const r of R.legalMoves()) {
+    R.makeMove(r); const mated = R.status() === "checkmate"; R.unmakeMove(); if (mated) { allowsMate = true; break; }
+    const victim = R.pieceAt(R.mTo(r)) & 7; if (!victim) continue;
+    const taker = R.pieceAt(R.mFrom(r)) & 7; R.makeMove(r);
+    const recapture = R.legalMoves().some(x => R.mTo(x) === R.mTo(r)); R.unmakeMove();
+    loss = Math.max(loss, recapture ? Math.max(0, PV[victim] - PV[taker]) : PV[victim]);
+  }
+  R.unmakeMove(); return { mate: false, gain, loss, allowsMate };
+}
+function learnedMove(g, lb, eloIn) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   // No copying of specific moves: the bot plays in the STYLE of its rating, i.e. it picks the kind of move that
   // players at that rating pick (how often they capture, check, castle, retreat, push, or leave pieces hanging).
+  const elo = eloIn || (g.bot && g.bot.elo) || 1200;
+  const seeMate = Math.random() < notice(elo, 0.45, 0.99), seeHang = Math.random() < notice(elo, 0.35, 0.97), seeGain = Math.random() < notice(elo, 0.4, 0.97), seeThreat = Math.random() < notice(elo, 0.3, 0.95);
+  R.loadGame(g.start, g.moves);
+  const tac = legal.map(x => moveTactics(x));
+  if (seeMate) { const k = tac.findIndex(t => t.mate); if (k >= 0) return R.moveUci(legal[k]); }
+  const tacW = tac.map(t => { let w = 1; if (seeHang && t.loss >= 200) w *= 0.03; else if (seeHang && t.loss >= 100) w *= 0.25; if (seeThreat && t.allowsMate) w *= 0.02; if (seeGain && t.gain - t.loss >= 200) w *= 12; else if (seeGain && t.gain - t.loss >= 100) w *= 4; return w; });
   if (lb && lb.feats && lb.feats.size) {
-    const ws = legal.map(x => { R.loadGame(g.start, g.moves); const fe = lb.feats.get(moveFeat(x)); return fe ? (fe[0] + 0.2) / (fe[1] + 1) : 0.05; });
+    const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); const fe = lb.feats.get(moveFeat(x)); return (fe ? (fe[0] + 0.2) / (fe[1] + 1) : 0.05) * tacW[k]; });
     let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
     for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } }
   }
-  R.loadGame(g.start, g.moves); return R.moveUci(legal[Math.floor(Math.random() * legal.length)]);   // 3. knows nothing yet
+  { const tot = tacW.reduce((a, b) => a + b, 0); let r = Math.random() * tot; for (let k = 0; k < legal.length; k++) { r -= tacW[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } } }   // no style data yet: board sense only
+  R.loadGame(g.start, g.moves); return R.moveUci(legal[Math.floor(Math.random() * legal.length)]);
 }
 // Learning bots' own ratings, shared by everyone in botstats/{botId}. They start at their listed Elo and move with
 // every rated game they play in the online queue (Glicko-2, like a person). Whatever rating they hold is also the
@@ -1385,7 +1411,7 @@ async function stepBotGame(id) {
   if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
   const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
   const lb = await bookFor(bot).catch(() => null);
-  const u = learnedMove({ start: START, moves: gm.moves }, lb);
+  const u = learnedMove({ start: START, moves: gm.moves }, lb, bot.elo);
   const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
   if (!BB.games[id]) return;
   gm.clk[side] -= Date.now() - t0; (gm.mt = gm.mt || []).push(Date.now() - t0);
