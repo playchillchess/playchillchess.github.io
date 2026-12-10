@@ -1344,16 +1344,25 @@ const PV = [0, 100, 300, 320, 500, 900, 0];
 function depthRange(elo) { const lo = Math.max(1, Math.min(4, Math.floor((elo - 400) / 600) + 1)), hi = Math.max(lo, Math.min(5, Math.floor((elo - 100) / 500) + 1)); return [lo, hi]; }
 function pickDepth(elo) { const [lo, hi] = depthRange(elo); return lo + Math.floor(Math.random() * (hi - lo + 1)); }
 function matFor(white) { let v = 0; for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (p) v += (p & 8 ? -1 : 1) * PV[p & 7]; } return white ? v : -v; }
+// At the end of a line, keep playing out captures until things are quiet (quiescence), so a capture isn't judged
+// without the recapture that follows. Without this, normal moves looked like blunders next to "free" captures.
+function bsQuiet(alpha, beta, st, qd) {
+  const stand = matFor(R.side() === 0 || R.side() === "w"); if (++st.n > st.cap || qd > 8) return stand;
+  if (stand >= beta) return stand; if (stand > alpha) alpha = stand;
+  const caps = R.legalMoves().map(m => [m, PV[R.pieceAt(R.mTo(m)) & 7] || 0, PV[R.pieceAt(R.mFrom(m)) & 7] || 0]).filter(x => x[1]).sort((a, b) => b[1] - a[1] || a[2] - b[2]);
+  for (const [m] of caps) { R.makeMove(m); const v = -bsQuiet(-beta, -alpha, st, qd + 1); R.unmakeMove(); if (v > alpha) alpha = v; if (alpha >= beta) break; }
+  return alpha;
+}
 function bsSearch(d, alpha, beta, ply, st) {
   if (++st.n > st.cap) return matFor(R.side() === 0 || R.side() === "w");
   const status = R.status(); if (status === "checkmate") return -100000 + ply; if (status) return 0;
-  if (d <= 0) return matFor(R.side() === 0 || R.side() === "w");
+  if (d <= 0) return bsQuiet(alpha, beta, st, 0);
   const ms = R.legalMoves().map(m => [m, PV[R.pieceAt(R.mTo(m)) & 7] || 0]).sort((a, b) => b[1] - a[1]);
   for (const [m] of ms) { R.makeMove(m); const v = -bsSearch(d - 1, -beta, -alpha, ply + 1, st); R.unmakeMove(); if (v > alpha) alpha = v; if (alpha >= beta) break; }
   return alpha;
 }
 function rootScores(legal, depth) {   // score of each root move at this depth (from the mover's point of view)
-  const st = { n: 0, cap: 60000 };
+  const st = { n: 0, cap: 90000 };
   return legal.map(m => { R.makeMove(m); const v = -bsSearch(depth - 1, -1e9, 1e9, 1, st); R.unmakeMove(); return v; });
 }
 function learnedMove(g, lb, eloIn) {
@@ -1542,8 +1551,8 @@ function pbParsePgn(pgn, user) {
   return { sans, me, clocks, base, inc };
 }
 const M2A = m => [...m]; const A2M = a => new Map(a || []);
-function pbSerialize(L) { return JSON.stringify({ v: 9, games: L.games, total: L.total, estimated: L.estimated, feats: M2A(L.feats), cfeats: M2A(L.cfeats), sq: M2A(L.sq), book: [...L.book].map(([k, v]) => [k, [...v]]), eras: L.eras.map(E => ({ book: [...E.book].map(([k, v]) => [k, [...v]]), cfeats: M2A(E.cfeats), bfeats: M2A(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }); }
-function pbDeserialize(t) { const c = JSON.parse(t); if (!c || c.v !== 9) return null; return { games: c.games, total: c.total, estimated: c.estimated, feats: A2M(c.feats), cfeats: A2M(c.cfeats), sq: A2M(c.sq), book: new Map((c.book || []).map(([k, v]) => [k, new Map(v)])), eras: c.eras.map(E => ({ book: new Map((E.book || []).map(([k, v]) => [k, new Map(v)])), cfeats: A2M(E.cfeats), bfeats: A2M(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }; }
+function pbSerialize(L) { return JSON.stringify({ v: 10, games: L.games, total: L.total, estimated: L.estimated, feats: M2A(L.feats), cfeats: M2A(L.cfeats), sq: M2A(L.sq), book: [...L.book].map(([k, v]) => [k, [...v]]), eras: L.eras.map(E => ({ book: [...E.book].map(([k, v]) => [k, [...v]]), cfeats: M2A(E.cfeats), bfeats: M2A(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }); }
+function pbDeserialize(t) { const c = JSON.parse(t); if (!c || c.v !== 10) return null; return { games: c.games, total: c.total, estimated: c.estimated, feats: A2M(c.feats), cfeats: A2M(c.cfeats), sq: A2M(c.sq), book: new Map((c.book || []).map(([k, v]) => [k, new Map(v)])), eras: c.eras.map(E => ({ book: new Map((E.book || []).map(([k, v]) => [k, new Map(v)])), cfeats: A2M(E.cfeats), bfeats: A2M(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }; }
 async function loadPlayerBook(bot) {
   const id = bot.id, P = PB[id];
   if (P && P.ready) return P; if (P && P.loading) return P.loading;
