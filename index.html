@@ -299,7 +299,7 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
-  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Plays like Jim does now (95%), learned from every one of his games (85% Lichess, 15% Chess.com): openings, move choices by situation, favourite squares, attack setup, think depth and time, and how he goes wrong. The other 5% is learning from its own losses at Jim's real learning rate." },
+  { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "Learned from every one of Jim's games (85% Lichess, 15% Chess.com), newest games counting most: the kinds of moves he picks, his openings, how deep and how long he thinks, and how often and how he goes wrong. Never copies his moves. 95% his current play, 5% learning from its own losses at his real learning rate." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
   { id: "cedar", name: "Cedar", elo: 1800, col: "#c8d98a", legacy: true }, { id: "glacier", name: "Glacier", elo: 2200, col: "#a9c7f5", legacy: true },
@@ -1309,13 +1309,6 @@ function countFeats(map, legal, chosen) {
   for (const x of legal) { const full = moveFeat(x), coarse = full.split("|")[0], hit = R.moveUci(x) === chosen;
     for (const k of [full, coarse]) { const fe = map.get(k) || [0, 0]; fe[1]++; if (hit) fe[0]++; map.set(k, fe); } }
 }
-function playerW(lb, x, ctx, white) {   // a real player's bot: situation-aware move kind × how much he likes that square for that piece
-  const full = moveFeat(x), a = lb.cfeats && lb.cfeats.get(ctx + "#" + full), b = lb.cfeats && lb.cfeats.get(ctx + "#" + full.split("|")[0]);
-  let w = a && a[1] >= 15 ? (a[0] + 0.2) / (a[1] + 1) : b && b[1] >= 15 ? (b[0] + 0.2) / (b[1] + 1) : featW(lb.feats, x);
-  const sk = (R.pieceAt(R.mFrom(x)) & 7) + ":" + relSq(R.mTo(x), white), q = (lb.sq && lb.sq.get(ctx[0] + "|" + sk)) || (lb.sq && lb.sq.get(sk));
-  if (q && q[1] >= 8) w *= Math.pow((q[0] + 0.1) / (q[1] + 1) * 8, 1.15);   // e.g. a knight to h3 he almost never plays gets a tiny weight
-  return w;
-}
 function featW(map, x) {   // how likely this player is to pick a move like x (fine detail when there's enough data)
   const full = moveFeat(x), f1 = map.get(full); if (f1 && f1[1] >= 20) return (f1[0] + 0.2) / (f1[1] + 1);
   const f2 = map.get(full.split("|")[0]); return f2 ? (f2[0] + 0.2) / (f2[1] + 1) : 0.05;
@@ -1366,6 +1359,7 @@ function rootScores(legal, depth) {   // score of each root move at this depth (
   return legal.map(m => { R.makeMove(m); const v = -bsSearch(depth - 1, -1e9, 1e9, 1, st); R.unmakeMove(); return v; });
 }
 function learnedMove(g, lb, eloIn) {
+  if (lb && lb.jim) return jimMove(g, lb, eloIn);
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   if (lb && lb.book && lb.book.size && g.moves.length < 24) {   // a player bot plays its owner's own openings
     const e = lb.book.get(posKey(R.getFen()));
@@ -1379,24 +1373,9 @@ function learnedMove(g, lb, eloIn) {
   R.loadGame(g.start, g.moves);
   const sc = rootScores(legal, depth), best = Math.max(...sc), T = Math.max(12, 230 - elo / 10);   // 600 → ±170 cp of slack, 2000 → ±30
   if (best > 90000) { const k = sc.indexOf(best); R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); }   // a mate it can see
-  if (lb && lb.loss && lb.feats) {   // a real player's bot (Jim - Bot): reproduce how good or bad HIS moves are, and which kinds
-    const lp = lb.loss[ph], ln = lp.reduce((a, b) => a + b, 0);
-    if (ln >= 30) {
-      let r = Math.random() * ln, bin = 0; for (; bin < 5; bin++) { r -= lp[bin]; if (r <= 0) break; }
-      const losses = sc.map(v => best - v);
-      let pool = []; for (let d = 0; d < 6 && !pool.length; d++) for (const bb of [bin - d, bin + d]) { if (bb < 0 || bb > 5) continue; legal.forEach((x, k) => { if (lossBin(losses[k]) === bb) pool.push(k); }); if (pool.length) break; }
-      const bad = LOSS_EDGES[bin] >= 150;
-      R.loadGame(g.start, g.moves); const white = g.moves.length % 2 === 0, lastCap = (() => { if (!g.moves.length) return false; R.loadGame(g.start, g.moves.slice(0, -1)); const lm = R.parseUci(g.moves[g.moves.length - 1]); return !!(lm && R.pieceAt(R.mTo(lm))); })();
-      R.loadGame(g.start, g.moves); const ctx = pbCtx(g.moves.length, white, lastCap);
-      const ws = pool.map(k => { R.loadGame(g.start, g.moves); let w = lb.cfeats ? playerW(lb, legal[k], ctx, white) : featW(lb.feats, legal[k]); if (bad && lb.bfeats && lb.bfeats.size) w *= featW(lb.bfeats, legal[k]) * 5; if (bad && lb.lessons) { const ln = lb.lessons[moveFeat(legal[k]).split("|")[0]] || 0; w /= 1 + Math.min(0.05 / Math.max(1e-6, lb.lessonRate), ln) * lb.lessonRate * 20; } return w; });   // what would Jim do here? (minus lessons learned)
-      let tot = ws.reduce((a, b) => a + b, 0), rr = Math.random() * tot;
-      for (let j = 0; j < pool.length; j++) { rr -= ws[j]; if (rr <= 0) { R.loadGame(g.start, g.moves); if (bad) (g.badKinds = g.badKinds || []).push(moveFeat(legal[pool[j]]).split("|")[0]); return R.moveUci(legal[pool[j]]); } }
-    }
-  }
   const tacW = sc.map(v => Math.exp(Math.max(-30, (v - best) / T)));
   if (lb && lb.feats && lb.feats.size) {
-    let pctx = null, pwhite = g.moves.length % 2 === 0; if (lb.cfeats) { let lc = false; if (g.moves.length) { R.loadGame(g.start, g.moves.slice(0, -1)); const lm = R.parseUci(g.moves[g.moves.length - 1]); lc = !!(lm && R.pieceAt(R.mTo(lm))); } R.loadGame(g.start, g.moves); pctx = pbCtx(g.moves.length, pwhite, lc); }
-    const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); return (pctx ? playerW(lb, x, pctx, pwhite) : featW(lb.feats, x)) * tacW[k]; });
+    const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); return featW(lb.feats, x) * tacW[k]; });
     let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
     for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } }
   }
@@ -1496,34 +1475,47 @@ function initBotGames() {
 }
 function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white === "bot:" + b.id || x.black === "bot:" + b.id) { const o = x.white === "bot:" + b.id ? x.black : x.white; return "Playing " + String((x.names || {})[o] || "a bot").replace(" (bot)", "") + " · watch in Live games"; } } return "Looking for a game"; }
 // ================= player style bot (Jim - Bot) =================
-// Learns ONE real player from ALL their games on Lichess and Chess.com (public APIs, read in the browser), in the
-// order they were played. Never replays games past the opening; it learns HOW he plays:
-//   - his openings (first 12 moves), the kinds of moves he picks in each situation, his favourite squares;
-//   - per ERA of his career (first 100 games, then four equal stretches up to now): how good or bad his moves were,
-//     what his mistakes looked like, how deep and how long he thought for forced moves, recaptures and normal moves.
-// The bot plays like his LATEST era (95%); the eras are used to measure his learning curve (see pbCurve).
-// Lichess counts 85% and Chess.com 15%, whatever the game counts are. Learned once, saved in this browser.
-const PB = {}, PB_ERAS = 5;
+// Back to the first Jim - Bot idea: learn the KINDS of moves Jim picks from ALL his games (Lichess 85%, Chess.com 15%),
+// never copy his moves past the opening. On top of that, only the big ideas he asked for:
+//   - his own openings (his most-played replies in positions he has reached, first 12 moves);
+//   - his current style first: newer games count up to 3x more than his oldest ones;
+//   - how deep and how long he thinks, per stage, for forced moves, recaptures and normal moves;
+//   - how often he really makes mistakes (measured with captures fully played out, so no fake blunders) and what
+//     his mistakes look like ("what would Jim do?");
+//   - 95% his current play, 5% learning from its own losses at his real learning rate (first 100 games vs now).
+// Pawn moves are told apart by file (edge / wing / centre) and by one- or two-square push, and knight moves by whether
+// they go to the rim, so a rare a4/h4 or Nh3 stays exactly as rare as it is in his games.
+const PB = {};
 const relSq = (sq, white) => white ? sq : ((7 - (sq >> 4)) << 4) | (sq & 7);
-function pbCtx(ply, whiteToMove, lastCap) { const m = matFor(whiteToMove); return (ply < 20 ? "o" : ply < 60 ? "m" : "e") + (m > 150 ? "+" : m < -150 ? "-" : "=") + (lastCap ? "x" : ""); }
+const pbStage = ply => ply < 20 ? "o" : ply < 60 ? "m" : "e";
+function jimFeat(m) {
+  const full = moveFeat(m), f = R.mFrom(m), t = R.mTo(m), pc = R.pieceAt(f) & 7, file = t & 7;
+  let ex = "";
+  if (pc === 1 && !R.pieceAt(t) && (f & 7) === file) ex = "p" + (file === 0 || file === 7 ? "E" : file === 1 || file === 6 ? "W" : file === 2 || file === 5 ? "F" : "C") + (Math.abs((t >> 4) - (f >> 4)) === 2 ? 2 : 1);
+  else if (pc === 2) ex = "n" + (file === 0 || file === 7 ? "R" : "");
+  return [full, full.split("|")[0], ex];
+}
 function pbAdd(map, k, hit, w) { const fe = map.get(k) || [0, 0]; fe[1] += w; if (hit) fe[0] += w; map.set(k, fe); }
-const pbEra = () => ({ book: new Map(), cfeats: new Map(), bfeats: new Map(), loss: [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], depth: [[0, 0, 0], [0, 0, 0], [0, 0, 0]], time2: [0, 1, 2].map(() => [[0, 0, 0], [0, 0, 0], [0, 0, 0]]) });
-function pbEraOf(idx, total) { if (idx < 100 || total <= 100) return 0; return Math.min(PB_ERAS - 1, 1 + Math.floor((idx - 100) / Math.max(1, (total - 100) / (PB_ERAS - 1)))); }
-function pbLearnGame(L, gm, era, w) {
-  const E = L.eras[era], keep = []; R.loadGame(START, []); let lastCap = false;
+function jimCount(map, st, x, hit, w) { const [full, coarse, ex] = jimFeat(x);
+  pbAdd(map, st + "#" + full + "~" + ex, hit, w); pbAdd(map, st + "#" + coarse + "~" + ex, hit, w); pbAdd(map, coarse + "~" + ex, hit, w); pbAdd(map, coarse, hit, w); }
+function jimW(map, st, x) {   // how likely Jim is to pick a move like x here (finest detail that has enough of his games behind it)
+  const [full, coarse, ex] = jimFeat(x);
+  for (const k of [st + "#" + full + "~" + ex, st + "#" + coarse + "~" + ex, coarse + "~" + ex, coarse]) { const f = map.get(k); if (f && f[1] >= 20) return (f[0] + 0.1) / (f[1] + 1); }
+  return 0.02;
+}
+const newLoss = () => [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
+function pbLearnGame(L, gm, w, recent, early) {
+  const keep = []; R.loadGame(START, []); let lastCap = false;
   for (let i = 0; i < gm.sans.length; i++) {
     const legal = R.legalMoves(), want = gm.sans[i].replace(/[+#!?]/g, "");
     const m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
     if ((i % 2 ? "b" : "w") === gm.me) {
-      const white = gm.me === "w", chosen = R.moveUci(m), ctx = pbCtx(i, white, lastCap);
-      for (const x of legal) { const full = moveFeat(x), hit = R.moveUci(x) === chosen, coarse = full.split("|")[0];
-        pbAdd(L.feats, full, hit, w); pbAdd(L.feats, coarse, hit, w);
-        pbAdd(E.cfeats, ctx + "#" + full, hit, w); pbAdd(E.cfeats, ctx + "#" + coarse, hit, w); pbAdd(L.cfeats, ctx + "#" + full, hit, w); pbAdd(L.cfeats, ctx + "#" + coarse, hit, w);
-        const sk = (R.pieceAt(R.mFrom(x)) & 7) + ":" + relSq(R.mTo(x), white); pbAdd(L.sq, sk, hit, w); pbAdd(L.sq, (i < 20 ? "o" : i < 60 ? "m" : "e") + "|" + sk, hit, w); }
-      if (i < 24) { const k = posKey(R.getFen()); for (const B of [L.book, E.book]) { let e = B.get(k); if (!e) { e = new Map(); B.set(k, e); } e.set(chosen, (e.get(chosen) || 0) + w); } }   // his openings, overall and in this era
-      if (gm.base > 0 && i >= 2 && gm.clocks[i] != null && gm.clocks[i - 2] != null) { const f = (gm.clocks[i - 2] - gm.clocks[i] + gm.inc * 1000) / (gm.base * 1000);
-        if (f > 0) { const cat = legal.length === 1 ? 0 : lastCap && R.pieceAt(R.mTo(m)) ? 1 : 2, ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, f))), c = E.time2[cat][ph]; c[0] += w; c[1] += lg * w; c[2] += lg * lg * w; } }
-      if (i >= 8) keep.push({ sans: gm.sans.slice(0, i), uci: chosen, i, era, w, lastCap });
+      const chosen = R.moveUci(m), st = pbStage(i);
+      for (const x of legal) jimCount(L.f, st, x, R.moveUci(x) === chosen, w);
+      if (i < 24) { const k = posKey(R.getFen()); let e = L.book.get(k); if (!e) { e = new Map(); L.book.set(k, e); } e.set(chosen, (e.get(chosen) || 0) + w); }   // his openings
+      if (gm.base > 0 && i >= 2 && gm.clocks[i] != null && gm.clocks[i - 2] != null) { const fr = (gm.clocks[i - 2] - gm.clocks[i] + gm.inc * 1000) / (gm.base * 1000);
+        if (fr > 0) { const cat = legal.length === 1 ? 0 : lastCap && R.pieceAt(R.mTo(m)) ? 1 : 2, ph = i < 20 ? 0 : i < 60 ? 1 : 2, lg = Math.log(Math.min(0.5, Math.max(0.0005, fr))), c = L.time2[cat][ph]; c[0] += w; c[1] += lg * w; c[2] += lg * lg * w; } }
+      if (i >= 8 && (recent || early)) keep.push({ sans: gm.sans.slice(0, i), uci: chosen, i, recent, w });
     }
     lastCap = !!R.pieceAt(R.mTo(m)); R.makeMove(m);
   }
@@ -1531,13 +1523,15 @@ function pbLearnGame(L, gm, era, w) {
 }
 const LOSS_EDGES = [0, 25, 75, 150, 300, 600, Infinity];
 const lossBin = v => { for (let b = 0; b < 6; b++) if (v < LOSS_EDGES[b + 1]) return b; return 5; };
-async function pbEstimate(L, samples) {   // per era: how far from best his moves were, how deep they held up, what his mistakes looked like
+async function pbEstimate(L, samples) {   // how far from best his moves were (captures played out), how deep they held up, what his mistakes look like
   for (const sm of samples) {
     R.loadGame(START, []); let ok = true; for (const sn of sm.sans) { const want = sn.replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) { ok = false; break; } R.makeMove(m); } if (!ok) continue;
     const legal = R.legalMoves(), k = legal.findIndex(x => R.moveUci(x) === sm.uci); if (k < 0 || legal.length < 2) continue;
     let deepest = 0, loss = 0; for (const d of [1, 2, 3]) { const sc = rootScores(legal, d), best = Math.max(...sc); if (sc[k] >= best - 50) deepest = d; if (d === 3) loss = Math.max(0, Math.min(5000, best - sc[k])); }
-    const E = L.eras[sm.era], ph = sm.i < 20 ? 0 : sm.i < 60 ? 1 : 2; E.depth[ph][Math.max(0, deepest - 1)] += sm.w; E.loss[ph][lossBin(loss)] += sm.w;
-    if (loss >= 150) { const white = sm.i % 2 === 0; for (const x of legal) { const full = moveFeat(x); pbAdd(E.bfeats, full, R.moveUci(x) === sm.uci, sm.w); pbAdd(E.bfeats, full.split("|")[0], R.moveUci(x) === sm.uci, sm.w); } }
+    const ph = sm.i < 20 ? 0 : sm.i < 60 ? 1 : 2;
+    if (sm.recent) { L.depth[ph][Math.max(0, deepest - 1)] += 1; L.loss[ph][lossBin(loss)] += 1;
+      if (loss >= 150) { const st = pbStage(sm.i); for (const x of legal) jimCount(L.bad, st, x, R.moveUci(x) === sm.uci, 1); } }
+    else L.loss0[ph][lossBin(loss)] += 1;
     L.estimated = (L.estimated || 0) + 1; await new Promise(r => setTimeout(r, 0));
   }
 }
@@ -1551,16 +1545,16 @@ function pbParsePgn(pgn, user) {
   return { sans, me, clocks, base, inc };
 }
 const M2A = m => [...m]; const A2M = a => new Map(a || []);
-function pbSerialize(L) { return JSON.stringify({ v: 10, games: L.games, total: L.total, estimated: L.estimated, feats: M2A(L.feats), cfeats: M2A(L.cfeats), sq: M2A(L.sq), book: [...L.book].map(([k, v]) => [k, [...v]]), eras: L.eras.map(E => ({ book: [...E.book].map(([k, v]) => [k, [...v]]), cfeats: M2A(E.cfeats), bfeats: M2A(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }); }
-function pbDeserialize(t) { const c = JSON.parse(t); if (!c || c.v !== 10) return null; return { games: c.games, total: c.total, estimated: c.estimated, feats: A2M(c.feats), cfeats: A2M(c.cfeats), sq: A2M(c.sq), book: new Map((c.book || []).map(([k, v]) => [k, new Map(v)])), eras: c.eras.map(E => ({ book: new Map((E.book || []).map(([k, v]) => [k, new Map(v)])), cfeats: A2M(E.cfeats), bfeats: A2M(E.bfeats), loss: E.loss, depth: E.depth, time2: E.time2 })) }; }
+function pbSerialize(L) { return JSON.stringify({ v: 11, games: L.games, total: L.total, estimated: L.estimated, f: M2A(L.f), bad: M2A(L.bad), book: [...L.book].map(([k, v]) => [k, [...v]]), loss: L.loss, loss0: L.loss0, depth: L.depth, time2: L.time2 }); }
+function pbDeserialize(t) { const c = JSON.parse(t); if (!c || c.v !== 11) return null; return { games: c.games, total: c.total, estimated: c.estimated, f: A2M(c.f), bad: A2M(c.bad), book: new Map((c.book || []).map(([k, v]) => [k, new Map(v)])), loss: c.loss, loss0: c.loss0, depth: c.depth, time2: c.time2 }; }
 async function loadPlayerBook(bot) {
   const id = bot.id, P = PB[id];
   if (P && P.ready) return P; if (P && P.loading) return P.loading;
   const ck = "cc.pb." + id; let L = null; try { L = pbDeserialize(localStorage.getItem(ck) || "null"); } catch (e) {}
   PB[id] = { loading: (async () => {
     if (!L) {
-      toast(bot.name + " is studying all of Jim's games in order, from his first 100 to now… (first time only, 1–2 minutes)", 9000);
-      const games = [];   // gather everything first so it can be learned in the order it was played
+      toast(bot.name + " is studying all of Jim's games… (first time only, about a minute)", 9000);
+      const games = [];
       if (bot.lichess) try {
         const user = bot.lichess.toLowerCase(), r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?clocks=true&moves=true`, { headers: { Accept: "application/x-ndjson" } });
         for (const line of (await r.text()).split("\n")) { let gj; try { gj = JSON.parse(line); } catch (e) { continue; }
@@ -1574,41 +1568,66 @@ async function loadPlayerBook(bot) {
           for (const gm of list) { if (gm.rules && gm.rules !== "chess") continue; const pg = gm.pgn && pbParsePgn(gm.pgn, user); if (pg) games.push(Object.assign(pg, { src: "cc", ts: (gm.end_time || 0) * 1000 })); } }
       } catch (e) { console.warn("chess.com games unavailable", e); }
       games.sort((a, b) => a.ts - b.ts);
-      const nL = games.filter(x => x.src === "lc").length || 1, nC = games.filter(x => x.src === "cc").length || 1, both = games.some(x => x.src === "lc") && games.some(x => x.src === "cc");
-      const wOf = src => !both ? 1 : (src === "lc" ? 0.85 * games.length / nL : 0.15 * games.length / nC);
-      L = { games: 0, total: games.length, feats: new Map(), cfeats: new Map(), sq: new Map(), book: new Map(), eras: Array.from({ length: PB_ERAS }, pbEra) };
-      const samples = Array.from({ length: PB_ERAS }, () => []);
-      for (let gi = 0; gi < games.length; gi++) { const era = pbEraOf(gi, games.length); const ks = pbLearnGame(L, games[gi], era, wOf(games[gi].src)); L.games++;
-        for (const k of ks) if (Math.random() < 0.1) samples[era].push(k); if (gi % 5 === 4) await new Promise(r => setTimeout(r, 0)); }
+      const n = games.length, nL = games.filter(x => x.src === "lc").length || 1, nC = games.filter(x => x.src === "cc").length || 1, both = games.some(x => x.src === "lc") && games.some(x => x.src === "cc");
+      const srcW = src => !both ? 1 : (src === "lc" ? 0.85 * n / nL : 0.15 * n / nC);
+      L = { games: 0, total: n, f: new Map(), bad: new Map(), book: new Map(), loss: newLoss(), loss0: newLoss(), depth: [[0, 0, 0], [0, 0, 0], [0, 0, 0]], time2: [0, 1, 2].map(() => [[0, 0, 0], [0, 0, 0], [0, 0, 0]]) };
+      const rec = [], ear = [];
+      for (let gi = 0; gi < n; gi++) {
+        const age = n > 1 ? gi / (n - 1) : 1, w = srcW(games[gi].src) * (0.5 + 2.5 * age * age);   // newest games count 3x, oldest 0.5x: his current style leads
+        const recent = gi >= n * 0.6, early = gi < 100 && n > 200;
+        for (const k of pbLearnGame(L, games[gi], w, recent, early)) if (Math.random() < 0.15) (k.recent ? rec : ear).push(k);
+        L.games++; if (gi % 5 === 4) await new Promise(r => setTimeout(r, 0));
+      }
       try { localStorage.setItem(ck, pbSerialize(L)); } catch (e) {}
-      // error profile per era runs in the background (≈150 moves per era), then is saved
-      (async () => { for (const sm of samples) { sm.sort(() => Math.random() - .5); await pbEstimate(L, sm.slice(0, 150)); } try { localStorage.setItem(ck, pbSerialize(L)); } catch (e) {} })().catch(() => {});
+      // his real error rate (recent games) and his first-100-games error rate, in the background, then saved
+      (async () => { rec.sort(() => Math.random() - .5); ear.sort(() => Math.random() - .5); await pbEstimate(L, rec.slice(0, 300)); await pbEstimate(L, ear.slice(0, 150)); try { localStorage.setItem(ck, pbSerialize(L)); } catch (e) {} })().catch(() => {});
     }
     PB[id] = Object.assign(L, { ready: true, at: Date.now() }); return PB[id];
   })() };
   return PB[id].loading;
 }
-// Jim's learning curve, measured from his own history: how fast his share of bad moves (≥1.5 pawns lost) fell from his
-// first 100 games through each later stretch. The bot plays as Jim plays NOW (his latest stretch = 95% of it) and the
-// last 5% is learning: it learns from its own games at exactly Jim's measured rate, and avoids the kinds of mistakes
-// that cost it games, the way he did.
-const badShare = a => { const t = a.flat().reduce((x, y) => x + y, 0); if (t < 30) return null; let b = 0; for (const r of a) b += r[3] + r[4] + r[5]; return b / t; };
-function pbCurve(L) {   // improvement per game (fraction of bad moves removed per game), from his first 100 games onward
-  const b0 = badShare(L.eras[0].loss), bN = badShare(L.eras[PB_ERAS - 1].loss); if (b0 == null || bN == null || b0 <= 0) return 0.0005;
-  return Math.max(0, Math.min(0.01, (b0 - bN) / b0 / Math.max(50, (L.total || 1) - 50)));
-}
+// Learning curve: how fast his share of bad moves (≥1.5 pawns lost) fell from his first 100 games to now, per game.
+const badShare = a => { if (!a) return null; const t = a.flat().reduce((x, y) => x + y, 0); if (t < 30) return null; let b = 0; for (const r of a) b += r[3] + r[4] + r[5]; return b / t; };
+function pbCurve(L) { const b0 = badShare(L.loss0), bN = badShare(L.loss); if (b0 == null || bN == null || b0 <= 0) return 0.0005; return Math.max(0, Math.min(0.01, (b0 - bN) / b0 / Math.max(50, (L.total || 1) - 50))); }
 const pbLessons = id => { try { return JSON.parse(localStorage.getItem("cc.pblessons." + id) || "{}"); } catch (e) { return {}; } };
 function pbView(bot, L) {
-  const cur = L.eras[PB_ERAS - 1], has = a => a && a.flat().reduce((x, y) => x + y, 0) >= 30;
+  const has = a => a && a.flat().reduce((x, y) => x + y, 0) >= 30;
   const played = ((LBS[bot.id] || {}).n || 0) + (+(localStorage.getItem("cc.pbplays." + bot.id) || 0)), rate = pbCurve(L);
-  const learned = Math.min(0.05, rate * played);   // never more than 5%: 95% stays exactly his current style
-  let loss = has(cur.loss) ? cur.loss : null;
+  const learned = Math.min(0.05, rate * played);   // never more than 5%: 95% stays exactly his current play
+  let loss = has(L.loss) ? L.loss : null;
   if (loss && learned > 0) loss = loss.map(r => { const bad = r[3] + r[4] + r[5], shift = bad * learned; const k = bad ? 1 - shift / bad : 1; return [r[0] + shift * 0.6, r[1] + shift * 0.4, r[2], r[3] * k, r[4] * k, r[5] * k]; });
-  return { book: cur.book.size > 30 ? cur.book : L.book, feats: L.feats, sq: L.sq, cfeats: cur.cfeats.size > 200 ? cur.cfeats : L.cfeats, bfeats: cur.bfeats.size ? cur.bfeats : L.eras.reduce((m, E) => E.bfeats.size > m.size ? E.bfeats : m, new Map()), loss, depth: has(cur.depth) ? cur.depth : null, time2: cur.time2, lessons: pbLessons(bot.id), lessonRate: rate, learned, played };
+  return { jim: true, book: L.book, f: L.f, bad: L.bad, loss, depth: has(L.depth) ? L.depth : null, time2: L.time2, lessons: pbLessons(bot.id), lessonRate: rate, learned, played };
 }
 function pbRemember(bot, kinds, lost) {   // after a game: the mistake kinds it made count as lessons if they cost it the game
   if (!kinds || !kinds.length || !lost) return; const l = pbLessons(bot.id); for (const k of kinds) l[k] = (l[k] || 0) + 1;
   try { localStorage.setItem("cc.pblessons." + bot.id, JSON.stringify(l)); } catch (e) {}
+}
+function jimMove(g, lb, eloIn) {
+  R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
+  const ply = g.moves.length, st = pbStage(ply), ph = ply < 20 ? 0 : ply < 60 ? 1 : 2;
+  if (lb.book && ply < 24) {   // his own openings
+    const e = lb.book.get(posKey(R.getFen()));
+    if (e && Math.random() < 0.95) { const ok = new Set(legal.map(x => R.moveUci(x))); let tot = 0; for (const [u, c] of e) if (ok.has(u)) tot += c; let r = Math.random() * tot; for (const [u, c] of e) { if (!ok.has(u)) continue; r -= c; if (r <= 0) return u; } }
+  }
+  const elo = eloIn || (g.bot && g.bot.elo) || 1200, dh = lb.depth && lb.depth[ph];
+  let depth = pickDepth(elo); if (dh) { const t = dh[0] + dh[1] + dh[2]; if (t >= 30) { let r = Math.random() * t; depth = r < dh[0] ? 1 : r < dh[0] + dh[1] ? 2 : 3; } }   // as deep as he thinks at this stage
+  depth = Math.max(2, depth);   // always sees what comes back after a capture
+  R.loadGame(g.start, g.moves); const sc = rootScores(legal, depth), best = Math.max(...sc);
+  if (best > 90000) { R.loadGame(g.start, g.moves); return R.moveUci(legal[sc.indexOf(best)]); }   // a mate it can see
+  const losses = sc.map(v => best - v);
+  // how good this move should be: drawn from how often HE plays good moves, inaccuracies, mistakes and blunders at this stage
+  let bin = 0; const lp = lb.loss && lb.loss[ph], ln = lp ? lp.reduce((a, b) => a + b, 0) : 0;
+  if (ln >= 30) { let r = Math.random() * ln; for (bin = 0; bin < 5; bin++) { r -= lp[bin]; if (r <= 0) break; } } else bin = Math.random() < 0.85 ? 0 : 1;
+  let pool = []; for (let d = 0; d < 6 && !pool.length; d++) for (const bb of [bin - d, bin + d]) { if (bb < 0 || bb > 5) continue; legal.forEach((x, k) => { if (lossBin(losses[k]) === bb) pool.push(k); }); if (pool.length) break; }
+  const bad = LOSS_EDGES[lossBin(losses[pool[0]])] >= 150;
+  const ws = pool.map(k => { R.loadGame(g.start, g.moves); const x = legal[k];
+    let w = Math.pow(jimW(lb.f, st, x), 1.3);   // what kind of move Jim picks here
+    if (bad && lb.bad && lb.bad.size) w *= jimW(lb.bad, st, x) * 5;   // what Jim's mistakes look like
+    if (bad && lb.lessons) { const ln2 = lb.lessons[moveFeat(x).split("|")[0]] || 0; w /= 1 + Math.min(0.05 / Math.max(1e-6, lb.lessonRate), ln2) * lb.lessonRate * 20; }   // minus lessons from its own losses
+    return w; });
+  let tot = ws.reduce((a, b) => a + b, 0), rr = Math.random() * tot;
+  for (let j = 0; j < pool.length; j++) { rr -= ws[j]; if (rr <= 0) { R.loadGame(g.start, g.moves); if (bad) (g.badKinds = g.badKinds || []).push(moveFeat(legal[pool[j]]).split("|")[0]); return R.moveUci(legal[pool[j]]); } }
+  R.loadGame(g.start, g.moves); return R.moveUci(legal[pool[0]]);
 }
 const bookFor = async bot => (bot.lichess || bot.chesscom) ? pbView(bot, await loadPlayerBook(bot)) : loadLearnBook(bot.elo);
 // ================= sign in =================
