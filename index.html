@@ -988,13 +988,22 @@ function renderLive() {
 
 // ================= spectating =================
 const SP = { id: null, m: null, unsub: null, at: 0 };
+const gamePath = id => String(id).startsWith("live:") ? ["live", String(id).slice(5)] : ["matches", id];
+// Every bot/placement game a signed-in player plays is mirrored to live/{uid} so anyone can spectate it.
+function pubLive(g, ended) {
+  if (!g || g.online || Store.mode !== "cloud" || !Store.uid || !S.player) return;
+  const me = Store.uid, bid = "bot:" + g.bot.id, rt = ((S.player.ratings || {})[g.cat] || { r: 1500 }).r;
+  const d = { kind: "bot", players: [me], white: g.me === "w" ? me : bid, black: g.me === "w" ? bid : me, names: { [me]: S.player.handle, [bid]: g.bot.name }, ratings: { [me]: { r: Math.round(rt) }, [bid]: { r: g.bot.elo } }, tc: g.tc.d ? { b: 0, i: 0 } : { b: g.tc.b, i: g.tc.i }, cat: g.cat, moves: g.moves.slice(0, 600), clk: { w: Math.round(remaining("w")), b: Math.round(remaining("b")) }, status: ended ? "done" : "active", res: ended && g.over ? { winner: g.over.winner || null, reason: g.over.reason } : null, casual: !g.rated, at: Date.now(), created: g.liveCreated || (g.liveCreated = Date.now()) };
+  FB.setDoc(FB.doc(FB.db, "live", me), d).catch(e => console.warn("live mirror skipped", e && e.code));
+  if (!ended && ON.mine.matchId !== "live:" + me) setPres({ st: "game", matchId: "live:" + me });
+}
 function watchGame(id) {
   if (Store.mode !== "cloud" || !id) return;
   if (G && !G.over) { toast("Finish your game first."); return; }
   if (ON.mine.st === "queue") leaveQueue();
   stopWatching(true); G = null; $("#bover").hidden = true; BS.userFlip = false; BS.arrows = []; BS.sel = -1;
   SP.id = id; SP.m = null;
-  SP.unsub = FB.onSnapshot(FB.doc(FB.db, "matches", id), s => {
+  SP.unsub = FB.onSnapshot(FB.doc(FB.db, ...gamePath(id)), s => {
     if (SP.id !== id) return;
     if (!s.exists()) { toast("That game isn't available any more."); stopWatching(); return; }
     const m = s.data(), mv = Array.isArray(m.moves) ? m.moves : [], prev = SP.m && Array.isArray(SP.m.moves) ? SP.m.moves.length : -1;
@@ -1163,7 +1172,7 @@ function renderPuzzlePanel() {
 // Online and spectated games: matches/{id}/chat/{msg}. Bot games: local chat, the bot answers.
 const CH = { key: null, msgs: [], unsub: null };
 const BOT_LINES = { hi: ["Hi! Good luck.", "Hello! Have fun.", "Hey, let's play."], gg: ["gg!", "Good game!", "gg, well played."], nice: ["Thanks!", "Appreciate it.", "Nice one yourself."], other: ["🙂", "Let's see how this goes.", "Interesting position.", "Thinking…", "Good luck!"] };
-function chatKey() { if (S.route === "watch" && SP.id) return "m:" + SP.id; if (S.route === "play" && G) return G.online && G.gid ? "m:" + G.gid : "b:" + G.id; return null; }
+function chatKey() { if (S.route === "watch" && SP.id) return "m:" + SP.id; if (S.route === "play" && G) return G.online && G.gid ? "m:" + G.gid : (Store.mode === "cloud" && Store.uid && S.player ? "m:live:" + Store.uid : "b:" + G.id); return null; }
 function chatHtml() { return `<div class="chat"><div class="lab">Chat</div><div class="chatlog" id="chatLog"></div><input id="chatIn" type="text" maxlength="200" placeholder="${Store.mode === "cloud" || (G && !G.online && S.route === "play") ? "Say something… (Enter to send)" : "Sign in to chat"}" autocomplete="off"></div>`; }
 function renderChat() {
   const el = $("#chatLog"); if (!el) return; const me = Store.uid;
@@ -1176,7 +1185,7 @@ function bindChat() {
     if (CH.unsub) CH.unsub(); CH.unsub = null; CH.key = k; CH.msgs = [];
     if (k.startsWith("m:") && Store.mode === "cloud") {
       const id = k.slice(2);
-      CH.unsub = FB.onSnapshot(FB.query(FB.collection(FB.db, "matches", id, "chat"), FB.limit(300)), s => {
+      CH.unsub = FB.onSnapshot(FB.query(FB.collection(FB.db, ...gamePath(id), "chat"), FB.limit(300)), s => {
         if (CH.key !== k) return; const before = CH.msgs.length;
         CH.msgs = s.docs.map(d => d.data()).filter(m => m && m.text).sort((a, b) => a.at - b.at);
         if (CH.msgs.length > before && before && CH.msgs[CH.msgs.length - 1].from !== Store.uid) sfx("move");
@@ -1191,7 +1200,12 @@ function bindChat() {
 function sendChat(text) {
   const k = CH.key; if (!k) return;
   const name = S.player ? S.player.handle : "Guest";
-  if (k.startsWith("b:")) {
+  if (k.startsWith("b:") || (k.startsWith("m:live:") && G && !G.online && S.route === "play")) {
+    if (k.startsWith("m:live:")) { const id0 = k.slice(2), mid0 = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), g0 = G;
+      FB.setDoc(FB.doc(FB.db, ...gamePath(id0), "chat", mid0), { from: Store.uid, name: String(name).slice(0, 20), text, at: Date.now(), spec: false }).catch(() => {});
+      const low0 = text.toLowerCase(), set0 = /\b(gg|good game|wp)\b/.test(low0) ? "gg" : /\b(hi|hello|hey|glhf|gl)\b/.test(low0) ? "hi" : /\b(nice|wow|good|great)\b/.test(low0) ? "nice" : "other";
+      setTimeout(() => { if (CH.key !== k || !g0) return; const l = BOT_LINES[set0]; FB.setDoc(FB.doc(FB.db, ...gamePath(id0), "chat", "z" + Date.now().toString(36)), { from: Store.uid, name: g0.bot.name, text: l[Math.floor(Math.random() * l.length)], at: Date.now(), spec: false, bot: true }).catch(() => {}); }, 700 + Math.random() * 1200);
+      return; }
     CH.msgs.push({ from: Store.uid || "me", name, text, at: Date.now() }); renderChat();
     const g = G, low = text.toLowerCase(), set = /\b(gg|good game|wp)\b/.test(low) ? "gg" : /\b(hi|hello|hey|glhf|gl)\b/.test(low) ? "hi" : /\b(nice|wow|good|great)\b/.test(low) ? "nice" : "other";
     setTimeout(() => { if (CH.key !== k || !g) return; const l = BOT_LINES[set]; CH.msgs.push({ from: "bot", name: g.bot.name, text: l[Math.floor(Math.random() * l.length)], at: Date.now() }); renderChat(); }, 700 + Math.random() * 1200);
@@ -1200,7 +1214,7 @@ function sendChat(text) {
   if (Store.mode !== "cloud" || !Store.uid) { toast("Sign in to chat."); return; }
   const id = k.slice(2), spec = S.route === "watch";
   const mid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  FB.setDoc(FB.doc(FB.db, "matches", id, "chat", mid), { from: Store.uid, name: String(name).slice(0, 20), text, at: Date.now(), spec }).catch(e => { console.error(e); toast(e && e.code === "permission-denied" ? "Chat needs the updated database rules." : "Message didn't send."); });
+  FB.setDoc(FB.doc(FB.db, ...gamePath(id), "chat", mid), { from: Store.uid, name: String(name).slice(0, 20), text, at: Date.now(), spec }).catch(e => { console.error(e); toast(e && e.code === "permission-denied" ? "Chat needs the updated database rules." : "Message didn't send."); });
 }
 // ================= learning bots =================
 // Every finished game on ChillChess (bot or online, with at least 8 plies) goes into a shared "corpus".
@@ -1229,7 +1243,7 @@ function saveCorpus(g, winner, reason) {
 //  - playstyle: how often that level captures, gives check, castles early, brings the queen out early and trades,
 //    which picks the closest Synapse style (attacker, defender, materialist, gambiteer, positional, grinder);
 //  - everything else (tactical vision, blunder rate, time use) comes from Synapse's human model at that exact rating.
-// The book is rebuilt every 10 minutes, so new games feed in while people play.
+// The book refreshes every 10 seconds in the background while a bot plays, so each new game feeds in right away.
 const posKey = fen => fen.split(" ").slice(0, 4).join(" ");
 const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 10, queen out by move 5, pawn moves
   blaze: { cap: .22, chk: .09, castle: .55, queen: .35, pawn: .30 }, fortress: { cap: .18, chk: .03, castle: .95, queen: .10, pawn: .36 },
@@ -1238,8 +1252,12 @@ const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 1
   synapse: { cap: .20, chk: .05, castle: .75, queen: .18, pawn: .34 } };
 async function loadLearnBook(elo) {
   const key = learnBand(elo), have = LEARN.book[key];
-  if (have && Date.now() - have.at < 600000) return have; if (LEARN.loading[key]) return LEARN.loading[key];
-  LEARN.loading[key] = (async () => {
+  if (have && Date.now() - have.at < 10000) return have; if (have) { if (!LEARN.loading[key]) { const pr = buildLearnBook(key); LEARN.loading[key] = pr; } return have; } if (LEARN.loading[key]) return LEARN.loading[key];
+  LEARN.loading[key] = buildLearnBook(key);
+  return LEARN.loading[key];
+}
+function buildLearnBook(key) {
+  return (async () => {
     const book = new Map(); let games = 0; const st = { moves: 0, cap: 0, chk: 0, sides: 0, castle: 0, queen: 0, pawn: 0 };
     if (Store.mode === "cloud") {
       for (const width of [2, 4]) {                                // ±200 first, widen to ±400 if there are under 20 games
@@ -1276,7 +1294,6 @@ async function loadLearnBook(elo) {
     }
     LEARN.book[key] = { book, games, style, at: Date.now() }; delete LEARN.loading[key]; return LEARN.book[key];
   })();
-  return LEARN.loading[key];
 }
 function learnedMove(g, lb) {
   if (!lb || !lb.book) return null; R.loadGame(g.start, g.moves); const e = lb.book.get(posKey(R.getFen())); if (!e) return null;
@@ -1389,6 +1406,7 @@ function applyMove(u, byBot) {
   const g = G; R.loadGame(g.start, g.moves); const m = R.parseUci(u); if (!m) return false;
   const mover = turnOf(g), isCap = !!R.pieceAt(R.mTo(m)) || ((R.pieceAt(R.mFrom(m)) & 7) === 1 && (R.mFrom(m) & 7) !== (R.mTo(m) & 7));
   const san = R.moveSan(m); R.makeMove(m); g.moves.push(u); g.sans.push(san);
+  if (!g.online) setTimeout(() => { if (G === g && !g.over) pubLive(g); }, 0);
   const t = now();
   if (g.started) { g.clock[mover] = Math.max(0, g.clock[mover] - (t - g.turnStart)); if (g.tc.d) g.clock[mover] = g.tc.d * 864e5; else g.clock[mover] += g.tc.i * 1000; }
   if (!g.started && g.moves.length >= 2) g.started = true;
@@ -1635,6 +1653,7 @@ async function endGame(winner, reason) {
   g.over = { winner, reason }; BS.sel = -1;
   if (g.online) { if (reason === "aborted") g.res = { winner: null, reason }; else g.res = { winner, reason }; pubGame(); setPres({ st: "idle", matchId: null, q: null }); }
   sfx("end"); renderBoard(); updateStatus(); renderGameCtl();
+  if (!g.online) { pubLive(g, true); setPres({ st: "idle", matchId: null }); }
   try { saveCorpus(g, winner, reason); if (reason !== "aborted") updateBotStats(g, winner === null ? .5 : winner === g.me ? 1 : 0); } catch (e) { console.warn(e); }
   if (reason === "aborted") { Store.clearActive().catch(() => {}); showOver(g, null); return; }
   const score = winner === null ? .5 : winner === g.me ? 1 : 0, at = Date.now();
