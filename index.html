@@ -1551,13 +1551,12 @@ async function stepBotGame(id) {
   if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
   const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
   const lb = await bookFor(bot).catch(() => null);
-  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; const u = bot.engine ? ((await Eng.call({ cmd: "move", fen: START, moves: gm.moves.slice(), elo: 3300, style: "synapse", time: 400 }).catch(() => null)) || {}).best : learnedMove(gv, lb, bot.elo);
-  const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
+  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; const u = bot.engine ? ((await Eng.call({ cmd: "move", fen: START, moves: gm.moves.slice(), elo: 3300, style: "synapse", time: gm.clk[side] < 8000 ? 60 : 400 }).catch(() => null)) || {}).best : learnedMove(gv, lb, bot.elo);
+  const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = Math.min(ld != null ? ld : 800 + Math.random() * 2600, gm.clk[side] * 0.06, gm.clk[side] < 3000 ? 0 : 1e9); await sleep(Math.max(0, think - (Date.now() - t0)));
   if (!BB.games[id]) return;
-  gm.clk[side] -= Date.now() - t0; (gm.mt = gm.mt || []).push(Date.now() - t0);
+  gm.clk[side] = Math.max(0, gm.clk[side] - (Date.now() - t0)); (gm.mt = gm.mt || []).push(Date.now() - t0);
   let res = null;
-  if (gm.clk[side] <= 0) res = { winner: side === "w" ? "b" : "w", reason: "timeout" };
-  else if (u) { gm.moves.push(u); R.loadGame(START, gm.moves); const st = R.status(); if (st === "checkmate") res = { winner: side, reason: "checkmate" }; else if (st) res = { winner: null, reason: st }; else if (gm.moves.length >= 240) res = { winner: null, reason: "move limit" }; }
+  if (u) { gm.moves.push(u); R.loadGame(START, gm.moves); const st = R.status(); if (st === "checkmate") res = { winner: side, reason: "checkmate" }; else if (st) res = { winner: null, reason: st }; else if (gm.moves.length >= 240) res = { winner: null, reason: "move limit" }; }
   else res = { winner: null, reason: "stalemate" };
   pubBotGame(gm, res);
   if (!res) { setTimeout(() => stepBotGame(id), 0); return; }
@@ -2013,7 +2012,7 @@ function tickClocks() {
     el.classList.toggle("run", run && !(ms < 20000 && !G.tc.d)); el.classList.toggle("low", !G.tc.d && ms < Math.min(20000, G.tc.b * 100) && !G.over);
     if (run && c === G.me && !G.tc.d && ms < 10000 && now() - lastLowBeep > 1000) { lastLowBeep = now(); sfx("low"); }
   }
-  if (G.started && !G.over) { const c = turnOf(G); if (remaining(c) <= 0) flagFall(c); }
+  if (G.started && !G.over) { const c = turnOf(G); if (remaining(c) <= 0 && !(G.bot && !G.online && c !== G.me)) flagFall(c); }   // bots can never lose on time
 }
 setInterval(tickClocks, 100);
 function flagFall(c) {
@@ -2045,7 +2044,7 @@ function humanDelay(g, clk, spent) {
   if (g.bot.elo >= 3300) return 0;
   const base = g.tc.d ? 1600 : { bullet: 700, blitz: 2400, rapid: 6000, classical: 11000 }[g.cat];
   let d = base * Math.exp((Math.random() * 2 - 1) * .8) * (g.moves.length < 8 ? .35 : 1);
-  if (!g.tc.d) d = Math.min(d, clk * (clk < 15000 ? .02 : .05));
+  if (!g.tc.d) d = clk < 3000 ? 0 : Math.min(d, clk * (clk < 15000 ? .02 : .05));
   return Math.max(0, d - spent);
 }
 function oppTurn() { if (G && G.online) { pubGame(); updateStatus(); return; } botTurn(); }
@@ -2053,13 +2052,13 @@ async function botTurn() {
   const g = G; if (!g || g.over) return; const tok = ++g.token, bc = turnOf(g), clk = remaining(bc), opp = remaining(g.me);
   updateStatus();
   const msg = { cmd: "move", fen: g.start, moves: g.moves.slice(), elo: g.bot.elo, style: g.bot.style || "synapse", clk: g.tc.d ? null : clk };
-  if (g.bot.elo >= 3300) { if (g.tc.d) msg.time = 2500; else if (!g.started) msg.time = 250; else msg.clock = { my: clk, opp, inc: g.tc.i * 1000, overhead: 120 }; msg.contempt = g.bot.style && g.bot.style !== "synapse" ? 0 : 10; }
-  else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(60, clk / 40));
+  if (g.bot.elo >= 3300) { if (g.tc.d) msg.time = 2500; else if (!g.started) msg.time = 250; else msg.clock = { my: clk, opp, inc: g.tc.i * 1000, overhead: 400 }; if (!g.tc.d && clk < 4000) { delete msg.clock; msg.time = Math.max(40, Math.min(150, clk / 20)); } msg.contempt = g.bot.style && g.bot.style !== "synapse" ? 0 : 10; }
+  else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(40, clk / 40));
   const t0 = now(); let res;
   if (g.bot.learner && !g.bot.engine) {   // play what people near this rating played here, if anyone has
     const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
-    if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
+    if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = g.tc.d ? (ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0)) : Math.min(ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0), clk * 0.06 - (now() - t0), clk < 3000 ? 0 : clk - 3000); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
   }
   try { res = await Eng.call(msg); } catch (e) { console.error(e); toast("The engine hit a problem; retrying."); await sleep(500); if (G === g && g.token === tok) botTurn(); return; }
   if (G !== g || g.over || g.token !== tok) return;
