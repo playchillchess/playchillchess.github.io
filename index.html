@@ -1649,13 +1649,13 @@ function jimMove(g, lb, eloIn) {
 // and picks his likely move in positions it has never seen. It also keeps training itself in your browser on any new
 // games Jim plays after it was trained (checked once a day), so it keeps up with how he plays now.
 const JN = { ready: null };
-function jnEncode(ply) {   // same encoding as the training script: board from the mover's side, castling, "this is Jim", move number
+function jnEncode(ply, other) {   // same encoding as the training script: board from the mover's side, castling, "this is Jim", move number
   const v = new Float32Array(902), stm = R.side() === 0 || R.side() === "w" ? 0 : 1, act = [];
   for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const p = R.pieceAt(r * 16 + f); if (!p) continue;
     const black = !!(p & 8), own = black === !!stm, s = (stm ? 7 - r : r) * 8 + f, k = ((p & 7) - 1 + (own ? 0 : 6)) * 64 + s; v[k] = 1; act.push(k); }
   const cr = (R.getFen().split(" ")[2] || "-"), us = stm ? ["k", "q"] : ["K", "Q"], th = stm ? ["K", "Q"] : ["k", "q"];
   [us[0], us[1], th[0], th[1]].forEach((c, i) => { if (cr.includes(c)) { v[768 + i] = 1; act.push(768 + i); } });
-  v[772] = 1; act.push(772); v[773] = Math.min(ply, 100) / 100; act.push(773);
+  if (!other) { v[772] = 1; act.push(772); } v[773] = Math.min(ply, 100) / 100; act.push(773);
   // attack maps: which squares Jim's side (774+) and the opponent (838+) attack, from the mover's view (pins ignored)
   const bd = new Map(); for (let k = 0; k < 768; k++) if (v[k]) { const p = Math.floor(k / 64); bd.set(k % 64, [p % 6 + 1, p < 6]); }
   const mark = (o, rr, ff) => { if (rr >= 0 && rr < 8 && ff >= 0 && ff < 8) { const i = 774 + o + rr * 8 + ff; if (!v[i]) { v[i] = 1; act.push(i); } } };
@@ -1737,8 +1737,8 @@ async function jnSelfTrain() {
     const W = JN.W, done = W.n || 0; if (list.length <= done) { JN.training = false; return; }
     const samples = [];
     for (const g of list.slice(done)) { const sans = g.m.split(" "); R.loadGame(START, []); for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
-      if ((i % 2 ? "b" : "w") === g.me) { const x = jnEncode(i); samples.push([x, jnIdx(m, x.stm)]); } R.makeMove(m); } }
-    for (let ep = 0; ep < 2; ep++) for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], 0.002); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); }   // same order everywhere
+      if ((i % 2 ? "b" : "w") === g.me) { const x = jnEncode(i, !!g.o); samples.push([x, jnIdx(m, x.stm), g.o ? 0.0006 : 0.002]); } R.makeMove(m); } }
+    for (let ep = 0; ep < 2; ep++) for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], samples[k][2]); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); }   // same order everywhere
     W.n = list.length; W.ts = list[list.length - 1].ts; await jnSave(W);
     console.log(`Jim - Bot trained on ${list.length - done} new games (shared with everyone)`);
   } catch (e) { console.warn("Jim self-training skipped", e); }
@@ -2105,10 +2105,12 @@ async function endGame(winner, reason) {
   if (!g.online) { pubLive(g, true); setPres({ st: "idle", matchId: null }); }
   if (g.bot && g.bot.lichess && reason !== "aborted") pbRemember(g.bot, g.badKinds, winner === g.me);
   // Games Jim plays here as "Jim - Test" count as real games: they go into the shared list every Jim network trains on.
-  if (reason !== "aborted" && S.player && /^jim\s*-\s*test$/i.test(String(S.player.handle || "").trim()) && g.moves.length >= 10 && Store.mode === "cloud") (async () => {
+  // EVERY finished game on ChillChess teaches Jim: Jim - Test's moves as Jim's style, anyone else's (humans only) as "another human".
+  if (reason !== "aborted" && S.player && g.me && g.moves.length >= 10 && Store.mode === "cloud") (async () => {
+    const isJim = /^jim\s*-\s*test$/i.test(String(S.player.handle || "").trim());
     R.loadGame(g.start, []); const sans = []; for (const u of g.moves) { const m = R.parseUci(u); if (!m) break; sans.push(R.moveSan(m)); R.makeMove(m); }
-    const sh = (await jnShared()) || {}, list = (sh.games || []).concat([{ ts: Date.now(), me: g.me, m: sans.join(" "), cc: 1 }]).slice(-1500);
-    await FB.setDoc(FB.doc(FB.db, "botstats", "jimnet_sync"), { games: list, checked: sh.checked || 0 }); console.log("Saved this game for Jim - Bot to learn from");
+    const sh = (await jnShared()) || {}, list = (sh.games || []).concat([Object.assign({ ts: Date.now(), me: g.me, m: sans.join(" "), cc: 1 }, isJim ? {} : { o: 1 })]).slice(-1500);
+    await FB.setDoc(FB.doc(FB.db, "botstats", "jimnet_sync"), { games: list, checked: sh.checked || 0 }); console.log(isJim ? "Saved this game for Jim - Bot to learn your style from" : "Saved this game for Jim - Bot to learn chess from");
   })().catch(e => console.warn("jim game save", e && e.code));
   if (g.bot && g.bot.lichess && reason !== "aborted" && !g.rated) { try { const k = "cc.pbplays." + g.bot.id; localStorage.setItem(k, String(+(localStorage.getItem(k) || 0) + 1)); } catch (e) {} }
   try { saveCorpus(g, winner, reason); if (reason !== "aborted") updateBotStats(g, winner === null ? .5 : winner === g.me ? 1 : 0); } catch (e) { console.warn(e); }
