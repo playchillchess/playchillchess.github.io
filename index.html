@@ -294,11 +294,14 @@ const BOTS = [
   { id: "jester", name: "Jester", elo: 1800, style: "gambit", tag: "Gambiteer", col: "#f5d36f", blurb: "Offers pawns early, then plays for checks and threats." },
   { id: "atlas", name: "Atlas", elo: 2000, style: "architect", tag: "Positional", col: "#c9b8f0", blurb: "Centre, development, good squares. A slow squeeze." },
   { id: "mill", name: "Mill", elo: 2200, style: "grinder", tag: "Endgame grinder", col: "#8fdcc9", blurb: "Trades pieces off and grinds you down in the endgame." },
-  { id: "lr_nia", name: "Nia", elo: 600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0b3c8", blurb: "Learns from ChillChess games played around 600. Copies how those players really move." },
-  { id: "lr_theo", name: "Theo", elo: 900, style: "synapse", learner: true, tag: "Learning bot", col: "#b3d4f0", blurb: "Learns from ChillChess games played around 900." },
-  { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from ChillChess games played around 1200." },
-  { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from ChillChess games played around 1500." },
-  { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from ChillChess games played around 1900." },
+  { id: "lr_nia", name: "Nia", elo: 600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0b3c8", blurb: "Learns from real human games (Lichess + ChillChess) played around 600. Copies how those players really move." },
+  { id: "lr_theo", name: "Theo", elo: 900, style: "synapse", learner: true, tag: "Learning bot", col: "#b3d4f0", blurb: "Learns from real human games (Lichess + ChillChess) played around 900." },
+  { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from real human games (Lichess + ChillChess) played around 1200." },
+  { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from real human games (Lichess + ChillChess) played around 1500." },
+  { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around 1900." },
+  { id: "lr_kai", name: "Kai", elo: 2000, style: "synapse", learner: true, tag: "Learning bot", col: "#b3f0e6", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
+  { id: "lr_rex", name: "Rex", elo: 2150, style: "synapse", learner: true, tag: "Learning bot", col: "#f0c6b3", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
+  { id: "lr_ora", name: "Ora", elo: 2300, style: "synapse", learner: true, tag: "Learning bot", col: "#c6b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
   { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network that first learned from 7,000 games of players at Jim's level, then from all of Jim's Lichess and Chess.com games (his mistakes counted at 2.5%), to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
@@ -1252,6 +1255,23 @@ const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 1
   hoarder: { cap: .30, chk: .04, castle: .60, queen: .30, pawn: .30 }, gambit: { cap: .20, chk: .07, castle: .55, queen: .25, pawn: .40 },
   architect: { cap: .17, chk: .04, castle: .85, queen: .12, pawn: .38 }, grinder: { cap: .25, chk: .04, castle: .80, queen: .15, pawn: .33 },
   synapse: { cap: .20, chk: .05, castle: .75, queen: .18, pawn: .34 } };
+// Real human games from Lichess where BOTH players are rated within ±100 of this band (key = rating / 100). Players are
+// found by hopping from opponent to opponent toward the target rating; who plays at which rating is remembered.
+async function lichessBand(key) {
+  const want = key * 100, users = (() => { try { return JSON.parse(localStorage.getItem("cc.lcusers") || "{}"); } catch (e) { return {}; } })(), seenU = new Set(), out = [];
+  if (!Object.keys(users).length) users.coolboijustin14 = 1200;
+  for (let hop = 0; hop < 14 && out.length < 150; hop++) {
+    const cand = Object.entries(users).filter(([u]) => !seenU.has(u)).sort((a, b) => Math.abs(a[1] - want) - Math.abs(b[1] - want))[0]; if (!cand) break; seenU.add(cand[0]);
+    const r = await fetch(`https://lichess.org/api/games/user/${cand[0]}?max=60&rated=true&moves=true&perfType=bullet,blitz,rapid`, { headers: { Accept: "application/x-ndjson" } });
+    if (r.status === 429) { await new Promise(x => setTimeout(x, 61000)); continue; }
+    for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
+      for (const c of ["white", "black"]) { const u = (g.players[c].user || {}).id, rt = g.players[c].rating; if (u && rt && !(g.players[c].user || {}).title) users[u] = rt; }
+      const wr = g.players.white.rating || 0, br = g.players.black.rating || 0; if (Math.abs(wr - want) <= 100 && Math.abs(br - want) <= 100) out.push(g.moves); }
+  }
+  try { const keep = Object.entries(users).sort(() => Math.random() - .5).slice(0, 3000); localStorage.setItem("cc.lcusers", JSON.stringify(Object.fromEntries(keep))); } catch (e) {}
+  console.log(`Learning bots: ${out.length} real Lichess games around ${want}`);
+  return out;
+}
 async function loadLearnBook(elo) {
   const key = learnBand(elo), have = LEARN.book[key];
   if (have && Date.now() - have.at < 10000) return have; if (have) { if (!LEARN.loading[key]) { const pr = buildLearnBook(key); LEARN.loading[key] = pr; } return have; } if (LEARN.loading[key]) return LEARN.loading[key];
@@ -1267,7 +1287,7 @@ function buildLearnBook(key) {
       const fetchBand = async width => { const docs = []; for (const f of ["bw", "bb"]) { const s = await FB.getDocs(FB.query(FB.collection(FB.db, "corpus"), FB.where(f, ">=", key - width), FB.where(f, "<=", key + width), FB.limit(5000))); s.docs.forEach(x => docs.push(x.data())); } return docs; };
       try {
         let docs = await fetchBand(L.width);
-        if (L.width === 2 && new Set(docs.map(d => d && d.m)).size < 20) { L.width = 4; L.book.clear(); L.feats.clear(); L.seen.clear(); L.games = 0; docs = await fetchBand(4); }   // too few games at ±200: use ±400
+        if (L.width === 2 && new Set(docs.map(d => d && d.m)).size < 20) { L.width = 4; L.lc = 0; L.book.clear(); L.feats.clear(); L.seen.clear(); L.games = 0; docs = await fetchBand(4); }   // too few games at ±200: use ±400
         for (const d of docs) {
           if (!d || typeof d.m !== "string" || L.seen.has(d.m)) continue; L.seen.add(d.m); L.games++;
           const mv = d.m.split(" "), ok = { w: Math.abs(learnBand(d.w) - key) <= L.width, b: Math.abs(learnBand(d.b) - key) <= L.width };
@@ -1285,6 +1305,10 @@ function buildLearnBook(key) {
         }
       } catch (e) { console.warn("learning book unavailable", e && e.code); }
     }
+    if (!L.lc) { L.lc = 1; try { for (const mv of await lichessBand(key)) { if (L.seen.has(mv)) continue; L.seen.add(mv); L.games++;
+      R.loadGame(START, []); const sans = mv.split(" ");
+      for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(L.feats, legal, R.moveUci(m)); R.makeMove(m); }
+      await new Promise(r => setTimeout(r, 0)); } } catch (e) { console.warn("lichess games unavailable", e); } }
     L.at = Date.now(); LEARN.book[key] = L; delete LEARN.loading[key]; return L;
   })();
 }
