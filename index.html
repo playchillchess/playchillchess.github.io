@@ -302,6 +302,11 @@ const BOTS = [
   { id: "lr_kai", name: "Kai", elo: 2000, style: "synapse", learner: true, tag: "Learning bot", col: "#b3f0e6", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
   { id: "lr_rex", name: "Rex", elo: 2150, style: "synapse", learner: true, tag: "Learning bot", col: "#f0c6b3", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
   { id: "lr_ora", name: "Ora", elo: 2300, style: "synapse", learner: true, tag: "Learning bot", col: "#c6b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
+  { id: "lr_ivo", name: "Ivo", elo: 2450, style: "synapse", learner: true, tag: "Learning bot", col: "#b3e0f0", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_lux", name: "Lux", elo: 2600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0e0b3", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_nox", name: "Nox", elo: 2800, style: "synapse", learner: true, tag: "Learning bot", col: "#b3b9f0", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_zen", name: "Zen", elo: 3000, style: "synapse", learner: true, tag: "Learning bot", col: "#e0f0b3", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_syn", name: "Synapse (ranked)", elo: 3300, style: "synapse", learner: true, engine: true, tag: "Full strength", col: "#7fd1ae", blurb: "Full-strength Synapse in the rated pool: plays online and against the other bots, and its rating moves like theirs." },
   { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network that first learned from 7,000 games of players at Jim's level, then from all of Jim's Lichess and Chess.com games (his mistakes counted at 2.5%), to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
   { id: "pebble", name: "Pebble", elo: 250, col: "#c9b8f0", legacy: true }, { id: "drift", name: "Drift", elo: 600, col: "#9fd3f5", legacy: true },
   { id: "tide", name: "Tide", elo: 1000, col: "#8fdcc9", legacy: true }, { id: "ember", name: "Ember", elo: 1400, col: "#f5b98f", legacy: true },
@@ -1506,7 +1511,7 @@ async function stepBotGame(id) {
   if (!isBotHost()) { delete BB.games[id]; FB.updateDoc(FB.doc(FB.db, "botgames", id), { status: "void", at: Date.now() }).catch(() => {}); return; }
   const side = gm.moves.length % 2 ? "b" : "w", bot = gm[side], t0 = Date.now();
   const lb = await bookFor(bot).catch(() => null);
-  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; const u = learnedMove(gv, lb, bot.elo);
+  const gv = { start: START, moves: gm.moves, badKinds: gm[side + 'Bad'] || (gm[side + 'Bad'] = []) }; const u = bot.engine ? ((await Eng.call({ cmd: "move", fen: START, moves: gm.moves.slice(), elo: 3300, style: "synapse", time: 400 }).catch(() => null)) || {}).best : learnedMove(gv, lb, bot.elo);
   const ld = learnedDelay(lb, gm.moves.length, 180, gm.clk[side]), think = ld != null ? ld : 800 + Math.random() * 2600; await sleep(Math.max(0, think - (Date.now() - t0)));
   if (!BB.games[id]) return;
   gm.clk[side] -= Date.now() - t0; (gm.mt = gm.mt || []).push(Date.now() - t0);
@@ -1829,7 +1834,7 @@ function bnHeadStep(W, w3, b3, x, target, lr) {   // train only this bot's outpu
   for (let i = 0; i < W.H2; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096, la = lr * a; for (let j = 0; j < 4096; j++) w3[o + j] -= la * p[j]; }
   for (let j = 0; j < 4096; j++) b3[j] -= lr * p[j];
 }
-const bnLearners = () => BOTS.filter(b => b.learner && !b.lichess && !b.chesscom);
+const bnLearners = () => BOTS.filter(b => b.learner && !b.engine && !b.lichess && !b.chesscom);
 async function bnInit(bot) {
   if (BN[bot.id] || !JN.W) return; const B = BN[bot.id] = { w3: null, b3: null, steps: 0, gi: 0, ply: 0, k: null };
   try { const db = await jnDB(); const s = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("bot:" + bot.id); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
@@ -1838,7 +1843,7 @@ async function bnInit(bot) {
 }
 let bnBusy = false, bnSaved = Date.now();
 async function bnTick() {   // runs every second
-  if (bnBusy || !JN.W || document.hidden) return; bnBusy = true;
+  if (bnBusy || !JN.W) return; bnBusy = true;   // keeps going in a background tab too
   try {
     for (const bot of bnLearners()) {
       if (!BN[bot.id]) await bnInit(bot); const B = BN[bot.id]; if (!B || !B.w3) continue;
@@ -1989,7 +1994,7 @@ async function botTurn() {
   if (g.bot.elo >= 3300) { if (g.tc.d) msg.time = 2500; else if (!g.started) msg.time = 250; else msg.clock = { my: clk, opp, inc: g.tc.i * 1000, overhead: 120 }; msg.contempt = g.bot.style && g.bot.style !== "synapse" ? 0 : 10; }
   else msg.time = g.tc.d ? 1400 : Math.min({ bullet: 250, blitz: 700, rapid: 1200, classical: 1500 }[g.cat], Math.max(60, clk / 40));
   const t0 = now(); let res;
-  if (g.bot.learner) {   // play what people near this rating played here, if anyone has
+  if (g.bot.learner && !g.bot.engine) {   // play what people near this rating played here, if anyone has
     const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
     if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
