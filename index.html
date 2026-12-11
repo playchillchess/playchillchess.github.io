@@ -1257,16 +1257,34 @@ const STYLE_PROFILES = {   // per-move rates: captures, checks, castle by move 1
   synapse: { cap: .20, chk: .05, castle: .75, queen: .18, pawn: .34 } };
 // Real human games from Lichess where BOTH players are rated within ±100 of this band (key = rating / 100). Players are
 // found by hopping from opponent to opponent toward the target rating; who plays at which rating is remembered.
-async function lichessBand(key) {
-  const want = key * 100, users = (() => { try { return JSON.parse(localStorage.getItem("cc.lcusers") || "{}"); } catch (e) { return {}; } })(), seenU = new Set(), out = [];
+// Exact-rating learning: games where BOTH players are within ±25 of the bot's exact current rating (e.g. 1234 learns from
+// 1209-1259 games). Up to 600 real Lichess games per rating, re-gathered when the bot's rating moves 20+ points.
+// The results are kept in this browser so each rating is only gathered once.
+const EXACT = {};
+async function loadExactBook(elo) {
+  const k = Math.round(elo / 20) * 20; if (EXACT[k]) return EXACT[k].ready ? EXACT[k] : EXACT[k].p;
+  let saved = null; try { saved = JSON.parse(localStorage.getItem("cc.exact." + k) || "null"); } catch (e) {}
+  if (saved && saved.n >= 40) { EXACT[k] = { f: new Map(saved.f), n: saved.n, ready: true }; return EXACT[k]; }
+  EXACT[k] = { p: (async () => {
+    const f = new Map(); let n = 0;
+    for (const mv of await lichessBand(k, 25, 600)) { R.loadGame(START, []); const sans = mv.split(" ");
+      for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(f, legal, R.moveUci(m)); R.makeMove(m); }
+      n++; if (n % 5 === 0) await new Promise(r => setTimeout(r, 0)); }
+    try { localStorage.setItem("cc.exact." + k, JSON.stringify({ f: [...f], n })); } catch (e) {}
+    EXACT[k] = { f, n, ready: true }; return EXACT[k];
+  })() };
+  return EXACT[k].p;
+}
+async function lichessBand(key, win, want_n) {
+  win = win || 100; want_n = want_n || 150; const want = win === 100 ? key * 100 : key, users = (() => { try { return JSON.parse(localStorage.getItem("cc.lcusers") || "{}"); } catch (e) { return {}; } })(), seenU = new Set(), out = [];
   if (!Object.keys(users).length) users.coolboijustin14 = 1200;
-  for (let hop = 0; hop < 14 && out.length < 150; hop++) {
+  for (let hop = 0; hop < (want_n > 200 ? 45 : 14) && out.length < want_n; hop++) {
     const cand = Object.entries(users).filter(([u]) => !seenU.has(u)).sort((a, b) => Math.abs(a[1] - want) - Math.abs(b[1] - want))[0]; if (!cand) break; seenU.add(cand[0]);
-    const r = await fetch(`https://lichess.org/api/games/user/${cand[0]}?max=60&rated=true&moves=true&perfType=bullet,blitz,rapid`, { headers: { Accept: "application/x-ndjson" } });
+    const r = await fetch(`https://lichess.org/api/games/user/${cand[0]}?max=100&rated=true&moves=true&perfType=bullet,blitz,rapid`, { headers: { Accept: "application/x-ndjson" } });
     if (r.status === 429) { await new Promise(x => setTimeout(x, 61000)); continue; }
     for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
       for (const c of ["white", "black"]) { const u = (g.players[c].user || {}).id, rt = g.players[c].rating; if (u && rt && !(g.players[c].user || {}).title) users[u] = rt; }
-      const wr = g.players.white.rating || 0, br = g.players.black.rating || 0; if (Math.abs(wr - want) <= 100 && Math.abs(br - want) <= 100) out.push(g.moves); }
+      const wr = g.players.white.rating || 0, br = g.players.black.rating || 0; if (Math.abs(wr - want) <= win && Math.abs(br - want) <= win) out.push(g.moves); }
   }
   try { const keep = Object.entries(users).sort(() => Math.random() - .5).slice(0, 3000); localStorage.setItem("cc.lcusers", JSON.stringify(Object.fromEntries(keep))); } catch (e) {}
   console.log(`Learning bots: ${out.length} real Lichess games around ${want}`);
@@ -1412,7 +1430,7 @@ function learnedMove(g, lb, eloIn) {
   if (best > 90000) { const k = sc.indexOf(best); R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); }   // a mate it can see
   const tacW = sc.map(v => Math.exp(Math.max(-30, (v - best) / T)));
   if (lb && lb.feats && lb.feats.size) {
-    const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); return featW(lb.feats, x) * tacW[k]; });
+    const ws = legal.map((x, k) => { R.loadGame(g.start, g.moves); return (lb.lfeats && lb.lfeats.n >= 40 ? (lb.feats && lb.feats.size ? featW(lb.lfeats.f, x) ** 0.8 * featW(lb.feats, x) ** 0.2 : featW(lb.lfeats.f, x)) : featW(lb.feats, x)) * tacW[k]; });
     let tot = ws.reduce((a, b) => a + b, 0), r = Math.random() * tot;
     for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { R.loadGame(g.start, g.moves); return R.moveUci(legal[k]); } }
   }
@@ -1809,7 +1827,7 @@ function jimNetMove(g) {
   for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) return R.moveUci(legal[k]); }
   return R.moveUci(legal[0]);
 }
-const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : loadLearnBook(bot.elo);
+const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : (async () => { const e = learnerElo(bot), L = await loadLearnBook(e); return Object.assign(Object.create(L), { lfeats: await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 300))]), feats: L.feats }); })();
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
