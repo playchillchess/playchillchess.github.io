@@ -1270,28 +1270,42 @@ async function loadExactBook(elo) {
   const k = Math.round(elo / 20) * 20; if (EXACT[k]) return EXACT[k].ready ? EXACT[k] : EXACT[k].p;
   let saved = null; try { saved = JSON.parse(localStorage.getItem("cc.exact." + k) || "null"); } catch (e) {}
   if (saved && saved.n >= 40 && saved.g) { EXACT[k] = { f: new Map(saved.f), n: saved.n, g: saved.g, ready: true }; return EXACT[k]; }
+  if (EXACT["retry" + k] > Date.now()) return null;
   EXACT[k] = { p: (async () => {
     const f = new Map(), g = []; let n = 0;
     for (const mv of await lichessBand(k, k >= 2200 ? 75 : 25, 600)) { R.loadGame(START, []); const sans = mv.split(" ");
       for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(f, legal, R.moveUci(m)); R.makeMove(m); }
       g.push(mv); n++; if (n % 5 === 0) await new Promise(r => setTimeout(r, 0)); }
     try { localStorage.setItem("cc.exact." + k, JSON.stringify({ f: [...f], n, g })); } catch (e) {}
+    if (n < 40) { delete EXACT[k]; EXACT["retry" + k] = Date.now() + 120000; return null; }   // too few games yet: try again in 2 min
     EXACT[k] = { f, n, g, ready: true }; return EXACT[k];
-  })() };
+  })().catch(() => { delete EXACT[k]; EXACT["retry" + k] = Date.now() + 120000; return null; }) };
   return EXACT[k].p;
+}
+// All Lichess downloads go through ONE queue: one request at a time, 2 s apart, and a 65 s pause whenever Lichess says
+// "too many requests" (which shows up as a failed fetch). Nothing ever throws: a failed request just returns null.
+const LCQ = { last: 0, pauseUntil: 0, chain: Promise.resolve() };
+function lcFetch(url, accept) {
+  const job = LCQ.chain.then(async () => {
+    const wait = Math.max(LCQ.pauseUntil, LCQ.last + 2000) - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    LCQ.last = Date.now();
+    try { const r = await fetch(url, { headers: { Accept: accept || "application/x-ndjson" } }); if (r.status === 429) { LCQ.pauseUntil = Date.now() + 65000; return null; } return r.ok ? r : null; }
+    catch (e) { LCQ.pauseUntil = Date.now() + 65000; return null; }
+  });
+  LCQ.chain = job.catch(() => null); return job;
 }
 async function lichessBand(key, win, want_n) {
   win = win || 100; want_n = want_n || 150; const want = win === 100 ? key * 100 : key, users = (() => { try { return JSON.parse(localStorage.getItem("cc.lcusers") || "{}"); } catch (e) { return {}; } })(), seenU = new Set(), out = [];
   if (!Object.keys(users).length) users.coolboijustin14 = 1200;
   if (!Object.values(users).some(r => Math.abs(r - want) <= 250)) {   // nobody known near this rating yet (e.g. 2000+): start from Lichess's top players and work down
-    for (const perf of ["blitz", "bullet", "rapid"]) try { const j = await (await fetch(`https://lichess.org/api/player/top/200/${perf}`, { headers: { Accept: "application/vnd.lichess.v3+json" } })).json();
+    for (const perf of ["blitz", "bullet", "rapid"]) try { const rr = await lcFetch(`https://lichess.org/api/player/top/200/${perf}`, "application/vnd.lichess.v3+json"); if (!rr) continue; const j = await rr.json();
       for (const u of j.users || []) if (u.title !== "BOT") users[u.id] = (u.perfs && u.perfs[perf] && u.perfs[perf].rating) || 2500; } catch (e) {}
   }
   for (let hop = 0; hop < (want_n > 200 ? 45 : 14) && out.length < want_n; hop++) {
     const cand = Object.entries(users).filter(([u]) => !seenU.has(u)).sort((a, b) => Math.abs(a[1] - want) - Math.abs(b[1] - want))[0]; if (!cand) break; seenU.add(cand[0]);
-    const r = await fetch(`https://lichess.org/api/games/user/${cand[0]}?max=100&rated=true&moves=true&perfType=bullet,blitz,rapid`, { headers: { Accept: "application/x-ndjson" } });
-    if (r.status === 429) { await new Promise(x => setTimeout(x, 61000)); continue; }
-    for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
+    const r = await lcFetch(`https://lichess.org/api/games/user/${cand[0]}?max=100&rated=true&moves=true&perfType=bullet,blitz,rapid`); if (!r) continue;
+    let body = ""; try { body = await r.text(); } catch (e) { continue; }
+    for (const line of body.split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
       for (const c of ["white", "black"]) { const u = (g.players[c].user || {}).id, rt = g.players[c].rating; if (u && rt && (g.players[c].user || {}).title !== "BOT") users[u] = rt; }
       const wr = g.players.white.rating || 0, br = g.players.black.rating || 0; if (Math.abs(wr - want) <= win && Math.abs(br - want) <= win) out.push(g.moves); }
   }
@@ -1785,7 +1799,7 @@ async function jnLoad() {
 async function jnShared() { try { const s = await FB.getDoc(FB.doc(FB.db, "botstats", "jimnet_sync")); return s.exists() ? s.data() : null; } catch (e) { return null; } }
 async function jnFetchNew(since) {
   const games = [];
-  try { const r = await fetch(`https://lichess.org/api/games/user/coolboijustin14?moves=true&since=${since + 1}`, { headers: { Accept: "application/x-ndjson" } });
+  try { const r = await lcFetch(`https://lichess.org/api/games/user/coolboijustin14?moves=true&since=${since + 1}`); if (!r) throw 0;
     for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
       const me = (g.players.white.user || {}).id === "coolboijustin14" ? "w" : (g.players.black.user || {}).id === "coolboijustin14" ? "b" : null; if (me) games.push({ ts: g.createdAt, me, m: g.moves }); } } catch (e) {}
   try { const arch = (await (await fetch("https://api.chess.com/pub/player/justinwow1234/games/archives")).json()).archives || [];
