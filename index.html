@@ -378,12 +378,16 @@ function glicko(rt, opp, s, at, capOverride) {
   while (Math.abs(B - A) > 1e-6 && it++ < 100) { const C = A + (A - B) * fA / (fB - fA), fC = f(C); if (fC * fB <= 0) { A = B; fA = fB; } else fA /= 2; B = C; fB = fC; }
   const sig2 = Math.exp(A / 2), phiS = Math.sqrt(phi * phi + sig2 * sig2), phi2 = 1 / Math.sqrt(1 / (phiS * phiS) + 1 / v), mu2 = mu + phi2 * phi2 * g * (s - E);
   // per-game cap, like big sites use, so one result can't swing a new rating absurdly
-  const cap = capOverride != null ? capOverride : rt.rd > 110 ? 250 : 100, nr = Math.max(rt.r - cap, Math.min(rt.r + cap, 1500 + SC * mu2));
+  // Lichess-style: big swings only while the rating is still provisional (RD > 110), small steady changes once settled.
+  const cap = capOverride != null ? capOverride : rt.rd > 110 ? 300 : 60, nr = Math.max(rt.r - cap, Math.min(rt.r + cap, 1500 + SC * mu2));
   return { r: Math.max(100, nr), rd: Math.max(45, Math.min(350, SC * phi2)), vol: Math.min(0.09, Math.max(0.03, sig2)) };
 }
 const prov = rt => !rt || rt.rd > 110 || (rt.n || 0) < 5;
 const fmtR = rt => rt ? Math.round(rt.r) + (prov(rt) ? "?" : "") : "—";
 const botRating = elo => ({ r: elo, rd: 60 });
+// A learning bot's REAL current rating and how sure it is (it gains and loses rating like a person), not its starting number.
+const oppRatingOf = bot => { if (bot && bot.learner) { const s = LBS[bot.id]; if (s && s.r) return { r: s.r, rd: Math.max(45, Math.min(200, s.rd || 80)) }; } return botRating(bot.elo); };
+const expScore = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));   // chance of winning, as Elo defines it
 
 // ================= account store (Firebase) =================
 //   players/{uid}            public profile + ratings (leaderboard reads these; only the owner can write)
@@ -2303,10 +2307,10 @@ async function endGame(winner, reason) {
     stk.cur = score === 1 ? Math.max(1, stk.cur + 1) : score === 0 ? Math.min(-1, stk.cur - 1) : 0; stk.best = Math.max(stk.best, stk.cur);
     patch = { totals: tot, streak: stk, updated: at }; if (!g.online) patch.vsBots = { [g.bot.id]: vb };
     if (g.rated) {
-      const old = p.ratings[cat], nr = glicko(old, g.online ? { r: g.oppR, rd: g.oppRd } : botRating(g.bot.elo), score, at);
+      const old = p.ratings[cat], opp = g.online ? { r: g.oppR, rd: g.oppRd } : oppRatingOf(g.bot), nr = glicko(old, opp, score, at);
       const upd = Object.assign({}, old, nr, { n: (old.n || 0) + 1, [k]: (old[k] || 0) + 1, last: at });
       if (nr.r > (old.peak || 0)) { upd.peak = nr.r; upd.peakAt = at; }
-      rec.ratingBefore = old.r; rec.ratingAfter = nr.r; rec.ratingDelta = nr.r - old.r;
+      rec.ratingBefore = old.r; rec.ratingAfter = nr.r; rec.ratingDelta = nr.r - old.r; rec.oppRating = Math.round(opp.r); rec.expected = expScore(old.r, opp.r);
       patch.ratings = { [cat]: upd };
       if (!g.online && score === 1 && (!p.bestWin || g.bot.elo > p.bestWin.elo)) patch.bestWin = { elo: g.bot.elo, bot: g.bot.name, at, cat };
     } else if (p.ratings[cat]) rec.ratingBefore = p.ratings[cat].r;
@@ -2320,7 +2324,7 @@ function showOver(g, rec) {
   const d = rec && rec.ratingDelta != null ? Math.round(rec.ratingAfter) - Math.round(rec.ratingBefore) : null;
   const placementInfo = g.placement ? (rec && rec.placementComplete ? `<div class="delta up">${rec.placementElo}</div><p>Estimated online rating after three placement games</p>` : rec ? `<p style="margin-top:10px">Placement game ${rec.placementGame} of ${PLACEMENT_MATCHES} complete. ${PLACEMENT_MATCHES - rec.placementGame} more to establish your rating.</p>` : `<p style="margin-top:10px">Placement game cancelled. No progress was recorded.</p>`) : "";
   const nextAction = g.placement ? (S.player && S.player.placement && S.player.placement.complete ? "Find opponent" : rec ? "Next placement game" : "Retry placement game") : "Rematch";
-  $("#gocard").innerHTML = `<h2>${title}</h2><p>${esc(o.reason === "aborted" ? "No rating change" : "by " + o.reason)}</p>${g.placement ? placementInfo : d != null ? `<div class="delta ${d >= 0 ? "up" : "dn"}">${d >= 0 ? "+" : ""}${d}</div><p>${CAT_NAME[g.cat]} ${Math.round(rec.ratingAfter)}</p>` : rec ? `<p style="margin-top:10px">Casual game</p>` : ""}
+  $("#gocard").innerHTML = `<h2>${title}</h2><p>${esc(o.reason === "aborted" ? "No rating change" : "by " + o.reason)}</p>${g.placement ? placementInfo : d != null ? `<div class="delta ${d >= 0 ? "up" : "dn"}">${d >= 0 ? "+" : ""}${d}</div><p>${CAT_NAME[g.cat]} ${Math.round(rec.ratingAfter)}</p>${rec.expected != null ? `<p class="muted" style="font-size:12px">Opponent ${rec.oppRating} · you were expected to score ${Math.round(rec.expected * 100)}%</p>` : ""}` : rec ? `<p style="margin-top:10px">Casual game</p>` : ""}
     <div class="btns" style="margin-top:16px"><button class="btn" id="oRv" ${rec && !g.placement ? "" : "disabled"}>Review</button><button class="btn" id="oRe">${nextAction}</button><button class="btn" id="oX">Close</button></div>`;
   $("#bover").hidden = false;
   $("#oRe").onclick = rematch; $("#oX").onclick = () => $("#bover").hidden = true; if (rec) $("#oRv").onclick = () => openReview(rec.id, rec);
@@ -2492,7 +2496,39 @@ function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return;
 // 3) Real blunders/mistakes (in undecided positions) cost extra, and short games are pulled toward 1000.
 const ELO_MAP = [[0, 150], [40, 250], [50, 450], [60, 700], [70, 1000], [75, 1200], [80, 1450], [85, 1750], [90, 2100], [93, 2350], [95, 2550], [97, 2800], [100, 3100]];
 function accToElo(a) { a = Math.max(0, Math.min(100, a)); for (let k = 1; k < ELO_MAP.length; k++) { const [a1, e1] = ELO_MAP[k - 1], [a2, e2] = ELO_MAP[k]; if (a <= a2) return e1 + (e2 - e1) * (a - a1) / (a2 - a1); } return 3100; }
-function estElo(evals, side, first, acc, cls) {
+// Which rating best explains these moves? For every rating from 400 to 3000 the human network says how likely a player of
+// that rating was to play each move here; the rating that makes the whole game most likely wins (with a gentle prior).
+function hnEstimate(rec, side) {
+  if (!HN.W || !rec || !rec.moves || rec.moves.length < 16) return null;
+  const W = HN.W, A = W.H1, B = W.H2, ELOS = []; for (let e = 400; e <= 3000; e += 100) ELOS.push(e);
+  const ll = ELOS.map(e => -0.5 * Math.pow((e - 1500) / 700, 2)); let n = 0;
+  const first = (rec.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w";
+  for (let i = 6; i < Math.min(rec.moves.length, 120); i++) {
+    const mover = i % 2 === 0 ? first : first === "w" ? "b" : "w"; if (mover !== side) continue;
+    R.loadGame(rec.start || START, rec.moves.slice(0, i)); const legal = R.legalMoves(); if (legal.length < 2) continue;
+    const played = legal.findIndex(m => R.moveUci(m) === rec.moves[i]); if (played < 0) continue;
+    const x = jnEncode(i, true, 1500, 1500), idx = legal.map(m => jnIdx(m, x.stm)), base = new Float32Array(A); base.set(W.b1);
+    for (const k of x.act) { if (k >= 902) continue; const xv = x.v[k], o = k * A; for (let j = 0; j < A; j++) base[j] += W.w1[o + j] * xv; }
+    ELOS.forEach((e, ei) => {
+      const z = (e - 1500) / 500, h1 = new Float32Array(A), h2 = new Float32Array(B);
+      for (let j = 0; j < A; j++) { const v = base[j] + (W.w1[902 * A + j] + W.w1[903 * A + j]) * z; h1[j] = v > 0 ? v : 0; }
+      h2.set(W.b2); for (let a = 0; a < A; a++) { const hv = h1[a]; if (!hv) continue; const o = a * B; for (let j = 0; j < B; j++) h2[j] += W.w2[o + j] * hv; }
+      const lg = idx.map(t => { let s = W.b3[t]; for (let a = 0; a < B; a++) if (h2[a] > 0) s += W.w3[a * 4096 + t] * h2[a]; return s; });
+      const mx = Math.max(...lg); let den = 0; for (const v of lg) den += Math.exp(v - mx);
+      ll[ei] += (lg[played] - mx) - Math.log(den);
+    });
+    n++;
+  }
+  if (n < 8) return null;
+  const mx = Math.max(...ll), w = ll.map(v => Math.exp(v - mx)), tot = w.reduce((a, b) => a + b, 0);
+  return { elo: Math.round(ELOS.reduce((s, e, i) => s + e * w[i], 0) / tot), moves: n };   // average over the likely ratings
+}
+function estElo(evals, side, first, acc, cls, rec) {
+  const net = rec ? ((rec._hn = rec._hn || {})[side] !== undefined ? rec._hn[side] : (HN.W ? (rec._hn[side] = hnEstimate(rec, side)) : null)) : null, q = estEloQuality(evals, side, first, acc, cls);
+  if (net && q != null) return Math.round((0.65 * net.elo + 0.35 * q) / 25) * 25;   // how humans of each rating play + how good the moves were
+  return net ? Math.round(net.elo / 25) * 25 : q;
+}
+function estEloQuality(evals, side, first, acc, cls) {
   if (cls && cls.length) { const p = placementPerf(evals, cls, side, first, acc != null ? acc : 75); if (p) return Math.round(p.elo / 25) * 25; }
   let wsum = 0, asum = 0, n = 0, bl = 0, mi = 0;
   for (let i = 0; i + 1 < evals.length; i++) {
@@ -2516,7 +2552,8 @@ function renderReviewInfo() {
   const el = $("#rvinfo"); if (!el || !RV) return; const d = RV.data; if (!d) { el.innerHTML = ""; return; }
   const r = RV.rec, op = r.me === "w" ? "b" : "w", cnt = { w: {}, b: {} }, firstMover = (r.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w"; d.cls.forEach((c, i) => { const s = i % 2 ? (firstMover === "w" ? "b" : "w") : firstMover; cnt[s][c] = (cnt[s][c] || 0) + 1; });
   const cur = RV.ply ? d.cls[RV.ply - 1] : null, curTxt = cur ? `${esc(r.sans[RV.ply - 1])} is ${CLS[cur][2].toLowerCase()}${["inaccuracy", "mistake", "miss", "blunder"].includes(cur) && d.bests[RV.ply - 1] ? "; best was " + esc(uciToSan(r, RV.ply - 1, d.bests[RV.ply - 1])) : ""}.` : "Start position.";
-  const eMe = estElo(d.evals, r.me, firstMover, d.acc[r.me], d.cls), eOp = estElo(d.evals, op, firstMover, d.acc[op], d.cls);
+  if (!HN.W && !RV.hnTried) { RV.hnTried = 1; hnLoad().then(h => { if (h && RV) renderReviewInfo(); }); }
+  const eMe = estElo(d.evals, r.me, firstMover, d.acc[r.me], d.cls, r), eOp = estElo(d.evals, op, firstMover, d.acc[op], d.cls, r);
   el.innerHTML = `<div class="acc"><div><b>${d.acc[r.me].toFixed(1)}</b><span>Your accuracy</span></div><div><b>${d.acc[op].toFixed(1)}</b><span>${esc(r.bot.name)} accuracy</span></div></div>
     <div class="acc"><div><b>${eMe ?? "–"}</b><span>Your estimated Elo</span></div><div><b>${eOp ?? "–"}</b><span>${esc(r.bot.name)} estimated Elo</span></div></div>
     <div style="font-size:12px;color:var(--muted);line-height:1.5">Estimated Elo is how strongly each side played this game, judged by full-strength Synapse (average centipawn loss, accuracy and blunders). Accuracy uses Lichess's formula: each move scored by how much winning chance it lost, combined with a harmonic mean so blunders weigh heavily.</div>
