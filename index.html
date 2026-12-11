@@ -1264,14 +1264,14 @@ const EXACT = {};
 async function loadExactBook(elo) {
   const k = Math.round(elo / 20) * 20; if (EXACT[k]) return EXACT[k].ready ? EXACT[k] : EXACT[k].p;
   let saved = null; try { saved = JSON.parse(localStorage.getItem("cc.exact." + k) || "null"); } catch (e) {}
-  if (saved && saved.n >= 40) { EXACT[k] = { f: new Map(saved.f), n: saved.n, ready: true }; return EXACT[k]; }
+  if (saved && saved.n >= 40 && saved.g) { EXACT[k] = { f: new Map(saved.f), n: saved.n, g: saved.g, ready: true }; return EXACT[k]; }
   EXACT[k] = { p: (async () => {
-    const f = new Map(); let n = 0;
+    const f = new Map(), g = []; let n = 0;
     for (const mv of await lichessBand(k, 25, 600)) { R.loadGame(START, []); const sans = mv.split(" ");
       for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(f, legal, R.moveUci(m)); R.makeMove(m); }
-      n++; if (n % 5 === 0) await new Promise(r => setTimeout(r, 0)); }
-    try { localStorage.setItem("cc.exact." + k, JSON.stringify({ f: [...f], n })); } catch (e) {}
-    EXACT[k] = { f, n, ready: true }; return EXACT[k];
+      g.push(mv); n++; if (n % 5 === 0) await new Promise(r => setTimeout(r, 0)); }
+    try { localStorage.setItem("cc.exact." + k, JSON.stringify({ f: [...f], n, g })); } catch (e) {}
+    EXACT[k] = { f, n, g, ready: true }; return EXACT[k];
   })() };
   return EXACT[k].p;
 }
@@ -1414,6 +1414,7 @@ function rootScores(legal, depth) {   // score of each root move at this depth (
 }
 function learnedMove(g, lb, eloIn) {
   if (lb && lb.jimnet) return jimNetMove(g);
+  if (lb && lb.bot && BN[lb.bot.id] && BN[lb.bot.id].steps >= 150 && JN.W) return bnMove(g, lb.bot, eloIn || learnerElo(lb.bot));
   if (lb && lb.jim) return jimMove(g, lb, eloIn);
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null;
   if (lb && lb.book && lb.book.size && g.moves.length < 24) {   // a player bot plays its owner's own openings
@@ -1815,6 +1816,63 @@ async function jnPolish() {
   } catch (e) { console.warn("Jim live training skipped", e); }
   JN.polishing = false;
 }
+// ================= every learning bot has its own neural network, trained EVERY SECOND =================
+// Each bot gets its own copy of the output layer of the human-chess network (the part that decides the move), on top of
+// the shared layers that read the board. Every second, every bot trains on a few more positions from real human games
+// at its EXACT current rating (the Lichess games gathered for it), so it keeps turning into a player of that rating.
+// When its rating moves, it trains on games from the new rating. Saved in this browser every minute.
+const BN = {};
+function bnHeadStep(W, w3, b3, x, target, lr) {   // train only this bot's output layer
+  const V = { H1: W.H1, H2: W.H2, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3, b3 }, { h2, out } = jnForward(V, x);
+  let mx = -1e9; for (const v of out) if (v > mx) mx = v; let s = 0; const p = new Float32Array(4096);
+  for (let j = 0; j < 4096; j++) { p[j] = Math.exp(out[j] - mx); s += p[j]; } for (let j = 0; j < 4096; j++) p[j] /= s; p[target] -= 1;
+  for (let i = 0; i < W.H2; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096, la = lr * a; for (let j = 0; j < 4096; j++) w3[o + j] -= la * p[j]; }
+  for (let j = 0; j < 4096; j++) b3[j] -= lr * p[j];
+}
+const bnLearners = () => BOTS.filter(b => b.learner && !b.lichess && !b.chesscom);
+async function bnInit(bot) {
+  if (BN[bot.id] || !JN.W) return; const B = BN[bot.id] = { w3: null, b3: null, steps: 0, gi: 0, ply: 0, k: null };
+  try { const db = await jnDB(); const s = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("bot:" + bot.id); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+    if (s && s.ver === JN.W.ver && s.w3 && s.w3.length === JN.W.w3.length) { B.w3 = s.w3; B.b3 = s.b3; B.steps = s.steps || 0; } } catch (e) {}
+  if (!B.w3) { B.w3 = new Float32Array(JN.W.w3); B.b3 = new Float32Array(JN.W.b3); }
+}
+let bnBusy = false, bnSaved = Date.now();
+async function bnTick() {   // runs every second
+  if (bnBusy || !JN.W || document.hidden) return; bnBusy = true;
+  try {
+    for (const bot of bnLearners()) {
+      if (!BN[bot.id]) await bnInit(bot); const B = BN[bot.id]; if (!B || !B.w3) continue;
+      const e = learnerElo(bot), ex = await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 5))]); if (!ex || !ex.g || !ex.g.length) continue;
+      const k = Math.round(e / 20) * 20; if (B.k !== k) { B.k = k; B.gi = Math.floor(Math.random() * ex.g.length); B.ply = 0; B.cur = null; }
+      for (let step = 0; step < 4; step++) {   // a few positions per bot per second
+        if (!B.cur || B.cur.gi !== B.gi) {   // turn the next game into moves once
+          const sans = ex.g[B.gi % ex.g.length].split(" ").slice(0, 120), u = []; R.loadGame(START, []);
+          for (const sn of sans) { const want = sn.replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; u.push(R.moveUci(m)); R.makeMove(m); }
+          B.cur = { gi: B.gi, u }; B.ply = 0; }
+        if (B.ply >= B.cur.u.length) { B.gi++; continue; }
+        R.loadGame(START, B.cur.u.slice(0, B.ply)); const m = R.parseUci(B.cur.u[B.ply]);
+        if (m) { const x = jnEncode(B.ply, true); bnHeadStep(JN.W, B.w3, B.b3, x, jnIdx(m, x.stm), 0.0015); B.steps++; }
+        B.ply++;
+      }
+    }
+    if (Date.now() - bnSaved > 60000) { bnSaved = Date.now(); try { const db = await jnDB(); const t = db.transaction("w", "readwrite"); for (const bot of bnLearners()) { const B = BN[bot.id]; if (B && B.w3) t.objectStore("w").put({ ver: JN.W.ver, w3: B.w3, b3: B.b3, steps: B.steps }, "bot:" + bot.id); } } catch (e) {} }
+  } catch (e) { console.warn("bot training tick", e); }
+  bnBusy = false;
+}
+setTimeout(() => { jnLoad().then(() => setInterval(bnTick, 1000)); }, 4000);
+function bnMove(g, bot, elo) {
+  R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length) return null; const B = BN[bot.id];
+  const V = { H1: JN.W.H1, H2: JN.W.H2, w1: JN.W.w1, b1: JN.W.b1, w2: JN.W.w2, b2: JN.W.b2, w3: B.w3, b3: B.b3 };
+  const x = jnEncode(g.moves.length, true), { out } = jnForward(V, x), T = 0.8;
+  const lg = legal.map(m => out[jnIdx(m, x.stm)] / T), mx = Math.max(...lg); let ws = lg.map(v => Math.exp(v - mx));
+  const [lo, hi] = depthRange(elo), sk = Math.max(0, Math.min(1, (elo - 400) / 1800));   // how strictly it avoids hanging things: grows with rating
+  R.loadGame(g.start, g.moves); const sc = rootScores(legal, Math.max(1, Math.min(3, lo))), best = Math.max(...sc); R.loadGame(g.start, g.moves);
+  if (best > 90000 && Math.random() < 0.5 + sk / 2) return R.moveUci(legal[sc.indexOf(best)]);
+  ws = ws.map((w, k) => { const l = best - sc[k]; return l >= 250 ? w * (1 - 0.99 * sk) : l >= 150 ? w * (1 - 0.9 * sk) : w; });
+  legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });
+  const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, pick = 0; for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { pick = k; break; } }
+  R.loadGame(g.start, g.moves); console.log(`${bot.name} (${elo}, net trained ${B.steps} steps): ${R.moveSan(legal[pick])}`); return R.moveUci(legal[pick]);
+}
 function jimNetMove(g) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
   const x = jnEncode(g.moves.length), { out } = jnForward(JN.W, x), T = 0.6;
@@ -1830,7 +1888,7 @@ function jimNetMove(g) {
   return R.moveUci(legal[pick]);
   return R.moveUci(legal[0]);
 }
-const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); if (!J) console.warn("Jim - Bot: network NOT loaded, falling back"); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : (async () => { const e = learnerElo(bot), L = await loadLearnBook(e); return Object.assign(Object.create(L), { lfeats: await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 300))]), feats: L.feats }); })();
+const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); if (!J) console.warn("Jim - Bot: network NOT loaded, falling back"); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : (async () => { const e = learnerElo(bot), L = await loadLearnBook(e); return Object.assign(Object.create(L), { bot, lfeats: await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 300))]), feats: L.feats }); })();
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
