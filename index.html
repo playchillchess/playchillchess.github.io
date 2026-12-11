@@ -1466,12 +1466,12 @@ function queueBotFallback() {
   // The 5 learning bots sit in every queue like players. A real person in range always comes first; a bot is
   // matched once your widening rating range reaches it (and never in the first 8 s, so people get a chance).
   if (ON.mine.st !== "queue" || !ON.mine.q || (G && !G.over) || Date.now() - ON.mine.q.since < 8000) return false;
-  const q = ON.mine.q, w = qWindow(q.since), bots = BOTS.filter(b => b.learner);
+  const q = ON.mine.q, w = qWindow(q.since), busyB = botsBusy(), bots = BOTS.filter(b => b.learner && !busyB.has(b.id));
   if (others().some(c => c.st === "queue" && c.q && c.q.tc === q.tc && Math.abs(c.q.r - q.r) <= w)) return false;
   const pick = bots.map(b => ({ b, e: learnerElo(b) })).filter(x => Math.abs(x.e - q.r) <= w).sort((x, y) => Math.abs(x.e - q.r) - Math.abs(y.e - q.r))[0]; if (!pick) return false;
   clearInterval(ON.qTimer);
   const bot = Object.assign({}, pick.b, { elo: pick.e, name: pick.b.name + " (bot)" }), tc = { b: q.b, i: q.i };
-  setPres({ st: "game", q: null, matchId: null });
+  setPres({ st: "game", q: null, matchId: null, bot: pick.b.id });
   toast(`Matched with ${pick.b.name} (bot), a learning bot rated ${pick.e}. Rated game.`, 6000);
   newGame({ bot, tc, me: Math.random() < .5 ? "w" : "b", rated: true });
   return true;
@@ -1494,11 +1494,26 @@ function rateBots(wb, bb, score) {   // score for white
     LBS[bot.id] = d; FB.setDoc(FB.doc(FB.db, "botstats", bot.id), d).catch(() => {}); };
   upd(wb, a, b, score); upd(bb, b, a, 1 - score);
 }
-function startBotGame() {
-  const busy = new Set(Object.values(BB.games).flatMap(x => [x.w.id, x.b.id]));
-  const free = BOTS.filter(b => b.learner && !busy.has(b.id)).map(b => Object.assign({}, b, { elo: learnerElo(b) }));
+function botsBusy() {   // bots already playing: in any bot game (live list) or against a person (their presence names the bot)
+  const s = new Set(Object.values(BB.games).flatMap(x => [x.w.id, x.b.id]));
+  Object.values(BB.live || {}).forEach(x => [x.white, x.black].forEach(u => { if (String(u).startsWith("bot:")) s.add(String(u).slice(4)); }));
+  (ON.lobby || []).forEach(c => { if (c && c.st === "game" && c.bot && c.at > Date.now() - 60000) s.add(c.bot); });
+  if (G && !G.over && G.bot && G.bot.learner) s.add(G.bot.id);
+  return s;
+}
+function pairAllBots() {   // pair every free bot with its closest-rated free bot right away; an odd one out waits for a person or the next free bot
+  let free = BOTS.filter(b => b.learner && !botsBusy().has(b.id)).map(b => Object.assign({}, b, { elo: learnerElo(b) }));
   if (free.length < 2) return;
-  free.sort(() => Math.random() - .5); const a = free[0]; free.sort((x, y) => Math.abs(x.elo - a.elo) - Math.abs(y.elo - a.elo)); const b = free.find(x => x.id !== a.id);
+  const waiting = (ON.lobby || []).filter(c => c && c.st === "queue" && c.q && c.at > Date.now() - 60000);
+  if (free.length % 2 === 1 && waiting.length) {   // keep the bot nearest a waiting person free for them
+    const p = waiting[0].q.r; free.sort((x, y) => Math.abs(x.elo - p) - Math.abs(y.elo - p)); free = free.slice(1);
+  }
+  free.sort((x, y) => x.elo - y.elo);
+  for (let i = 0; i + 1 < free.length; i += 2) startBotGame(free[i], free[i + 1]);
+}
+function startBotGame(a, b) {
+  const busy = botsBusy();
+  if (!a || !b || busy.has(a.id) || busy.has(b.id)) return;
   const [w, bk] = Math.random() < .5 ? [a, b] : [b, a], id = "bb" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const gm = { id, w, b: bk, moves: [], clk: { w: 180000, b: 180000 }, created: Date.now() }; BB.games[id] = gm; pubBotGame(gm); setTimeout(() => stepBotGame(id), 2000);
 }
@@ -1532,7 +1547,7 @@ function initBotGames() {
     BB.live = {}; const t = Date.now() - 45000; s.docs.forEach(d => { const x = d.data(); if (x && x.at > t) BB.live[d.id] = x; });
     const ll = $("#livelist"); if (ll) { ll.innerHTML = liveGamesHtml(); bindWatch(); } const ol = $("#onlist"); if (ol && S.route === "play" && !G) ol.innerHTML = onlineListHtml();
   }, e => console.warn("botgames", e && e.code));
-  clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost() && Object.keys(BB.games).length < 2) startBotGame(); }, 5000);
+  clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost()) pairAllBots(); }, 3000);   // every free bot gets a game as soon as it's free
 }
 function botBusyText(b) { for (const x of Object.values(BB.live)) { if (x.white === "bot:" + b.id || x.black === "bot:" + b.id) { const o = x.white === "bot:" + b.id ? x.black : x.white; return "Playing " + String((x.names || {})[o] || "a bot").replace(" (bot)", "") + " · watch in Live games"; } } return "Looking for a game"; }
 // ================= player style bot (Jim - Bot) =================
