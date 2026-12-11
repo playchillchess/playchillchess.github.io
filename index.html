@@ -1500,8 +1500,15 @@ function queueBotFallback() {
 // Games are written to botgames/{id} so anyone can watch, saved to the corpus (so the bots learn from each other too),
 // and both bots' ratings move like a person's. If the host leaves, the next player online takes over.
 const BB = { games: {}, live: {}, timer: null };
+const TAB_ID = Math.random().toString(36).slice(2);
+function tabHostLock() {   // only ONE tab per browser runs the bot games (two tabs on the same account used to both host)
+  try { const now = Date.now(), cur = JSON.parse(localStorage.getItem("cc.bbhost") || "null");
+    if (!cur || cur.id === TAB_ID || now - cur.at > 8000) { localStorage.setItem("cc.bbhost", JSON.stringify({ id: TAB_ID, at: now })); return true; }
+    return false; } catch (e) { return true; }
+}
 function isBotHost() {
   if (Store.mode !== "cloud" || !ON.ready || !Store.uid) return false;
+  if (!tabHostLock()) return false;
   const t = Date.now() - 60000, ids = (ON.lobby || []).filter(c => c && c.at > t && c.uid).map(c => c.uid).concat([Store.uid]);
   return ids.sort()[0] === Store.uid;
 }
