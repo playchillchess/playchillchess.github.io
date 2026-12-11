@@ -1733,7 +1733,7 @@ function jnTrainStep(W, x, target, lr) {   // one SGD step on one of Jim's real 
   for (const k of x.act) { const xv = x.v[k], o = k * A; for (let j = 0; j < A; j++) if (g1[j]) W.w1[o + j] -= lr * xv * g1[j]; }
   for (let j = 0; j < A; j++) W.b1[j] -= lr * g1[j];
 }
-const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 1); q.onupgradeneeded = () => q.result.createObjectStore("w"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+const jnDB = () => new Promise((res, rej) => { const q = indexedDB.open("cc-jimnet", 2); q.onupgradeneeded = () => { if (!q.result.objectStoreNames.contains("w")) q.result.createObjectStore("w"); }; q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
 async function jnSave(W) { try { const db = await jnDB(); await new Promise(r => { const t = db.transaction("w", "readwrite"); t.objectStore("w").put({ H1: W.H1, H2: W.H2, w1: W.w1, b1: W.b1, w2: W.w2, b2: W.b2, w3: W.w3, b3: W.b3, ts: W.ts, ver: W.ver, n: W.n, polished: W.polished, code: W.code }, "jim"); t.oncomplete = r; t.onerror = r; }); } catch (e) {} }
 async function jnLoad() {
   if (JN.ready) return JN.ready;
@@ -1823,11 +1823,14 @@ function jimNetMove(g) {
   if (best > 90000) return R.moveUci(legal[sc.indexOf(best)]);   // take a mate it sees
   ws = ws.map((w, k) => { const l = best - sc[k]; return l >= 250 ? w * 0.005 : l >= 150 ? w * 0.02 : l >= 90 ? w * 0.4 : w; });   // hanging pieces almost never, losing a pawn rarely
   legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });   // promotions: almost always a queen
-  const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot;
-  for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) return R.moveUci(legal[k]); }
+  const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, pick = 0;
+  for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { pick = k; break; } }
+  R.loadGame(g.start, g.moves); const top = legal.map((m, k) => [R.moveSan(m), ws[k] / tot]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(a => a[0] + " " + (100 * a[1]).toFixed(0) + "%").join(", ");
+  console.log(`Jim - Bot (${JN.W.ver}, H1 ${JN.W.H1}): played ${R.moveSan(legal[pick])}. Top choices: ${top}`);
+  return R.moveUci(legal[pick]);
   return R.moveUci(legal[0]);
 }
-const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : (async () => { const e = learnerElo(bot), L = await loadLearnBook(e); return Object.assign(Object.create(L), { lfeats: await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 300))]), feats: L.feats }); })();
+const bookFor = async bot => (bot.lichess || bot.chesscom) ? (async () => { const J = await jnLoad(); if (!J) console.warn("Jim - Bot: network NOT loaded, falling back"); return J ? { jimnet: true, time2: J.meta.time2 } : null; })() : (async () => { const e = learnerElo(bot), L = await loadLearnBook(e); return Object.assign(Object.create(L), { lfeats: await Promise.race([loadExactBook(e), new Promise(r => setTimeout(() => r(null), 300))]), feats: L.feats }); })();
 // ================= sign in =================
 function openSignIn() {
   if (!Store.fbOk) { toast("Sign-in can't reach the server right now."); return; }
