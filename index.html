@@ -1996,7 +1996,7 @@ function newGame(opts) {
   opts = opts || {};
   const st = S.setup, bot = opts.bot || selBot(), tc = opts.tc || st.tc, me = opts.me || (st.color === "r" ? (Math.random() < .5 ? "w" : "b") : st.color);
   const per = tc.d ? tc.d * 864e5 : tc.b * 1000;
-  G = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), start: START, moves: [], sans: [], tc, cat: catOf(tc), rated: !!opts.rated, online: !!opts.online, placement: !!opts.placement, placementRound: opts.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style || "synapse", tag: bot.tag || "Balanced" }, me, clock: { w: per, b: per }, started: false, turnStart: now(), over: null, token: 1, premoves: [], lowScore: 0, created: Date.now(), drawAsk: 0 };
+  G = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), start: START, moves: [], sans: [], tc, cat: catOf(tc), rated: !!opts.rated, online: !!opts.online, placement: !!opts.placement, placementRound: opts.placementRound || 0, bot: { id: bot.id, name: bot.name, elo: bot.elo, col: bot.col, style: bot.style || "synapse", tag: bot.tag || "Balanced", learner: !!bot.learner, engine: !!bot.engine, lichess: bot.lichess, chesscom: bot.chesscom }, me, clock: { w: per, b: per }, started: false, turnStart: now(), over: null, token: 1, premoves: [], lowScore: 0, created: Date.now(), drawAsk: 0 };
   BS.sel = -1; BS.arrows = []; BS.userFlip = false; $("#bover").hidden = true;
   sfx("start"); go("play"); renderGamePanel(); renderBoard(); persistActive();
   if ($("#arenaView").getBoundingClientRect().top < 0 || innerWidth < 980) window.scrollTo({ top: 0 });
