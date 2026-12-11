@@ -1272,7 +1272,7 @@ async function loadExactBook(elo) {
   if (saved && saved.n >= 40 && saved.g) { EXACT[k] = { f: new Map(saved.f), n: saved.n, g: saved.g, ready: true }; return EXACT[k]; }
   EXACT[k] = { p: (async () => {
     const f = new Map(), g = []; let n = 0;
-    for (const mv of await lichessBand(k, 25, 600)) { R.loadGame(START, []); const sans = mv.split(" ");
+    for (const mv of await lichessBand(k, k >= 2200 ? 75 : 25, 600)) { R.loadGame(START, []); const sans = mv.split(" ");
       for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(f, legal, R.moveUci(m)); R.makeMove(m); }
       g.push(mv); n++; if (n % 5 === 0) await new Promise(r => setTimeout(r, 0)); }
     try { localStorage.setItem("cc.exact." + k, JSON.stringify({ f: [...f], n, g })); } catch (e) {}
@@ -1283,12 +1283,16 @@ async function loadExactBook(elo) {
 async function lichessBand(key, win, want_n) {
   win = win || 100; want_n = want_n || 150; const want = win === 100 ? key * 100 : key, users = (() => { try { return JSON.parse(localStorage.getItem("cc.lcusers") || "{}"); } catch (e) { return {}; } })(), seenU = new Set(), out = [];
   if (!Object.keys(users).length) users.coolboijustin14 = 1200;
+  if (!Object.values(users).some(r => Math.abs(r - want) <= 250)) {   // nobody known near this rating yet (e.g. 2000+): start from Lichess's top players and work down
+    for (const perf of ["blitz", "bullet", "rapid"]) try { const j = await (await fetch(`https://lichess.org/api/player/top/200/${perf}`, { headers: { Accept: "application/vnd.lichess.v3+json" } })).json();
+      for (const u of j.users || []) if (u.title !== "BOT") users[u.id] = (u.perfs && u.perfs[perf] && u.perfs[perf].rating) || 2500; } catch (e) {}
+  }
   for (let hop = 0; hop < (want_n > 200 ? 45 : 14) && out.length < want_n; hop++) {
     const cand = Object.entries(users).filter(([u]) => !seenU.has(u)).sort((a, b) => Math.abs(a[1] - want) - Math.abs(b[1] - want))[0]; if (!cand) break; seenU.add(cand[0]);
     const r = await fetch(`https://lichess.org/api/games/user/${cand[0]}?max=100&rated=true&moves=true&perfType=bullet,blitz,rapid`, { headers: { Accept: "application/x-ndjson" } });
     if (r.status === 429) { await new Promise(x => setTimeout(x, 61000)); continue; }
     for (const line of (await r.text()).split("\n")) { let g; try { g = JSON.parse(line); } catch (e) { continue; } if (!g.moves || g.variant !== "standard" || g.initialFen) continue;
-      for (const c of ["white", "black"]) { const u = (g.players[c].user || {}).id, rt = g.players[c].rating; if (u && rt && !(g.players[c].user || {}).title) users[u] = rt; }
+      for (const c of ["white", "black"]) { const u = (g.players[c].user || {}).id, rt = g.players[c].rating; if (u && rt && (g.players[c].user || {}).title !== "BOT") users[u] = rt; }
       const wr = g.players.white.rating || 0, br = g.players.black.rating || 0; if (Math.abs(wr - want) <= win && Math.abs(br - want) <= win) out.push(g.moves); }
   }
   try { const keep = Object.entries(users).sort(() => Math.random() - .5).slice(0, 3000); localStorage.setItem("cc.lcusers", JSON.stringify(Object.fromEntries(keep))); } catch (e) {}
@@ -1328,10 +1332,10 @@ function buildLearnBook(key) {
         }
       } catch (e) { console.warn("learning book unavailable", e && e.code); }
     }
-    if (!L.lc) { L.lc = 1; try { for (const mv of await lichessBand(key)) { if (L.seen.has(mv)) continue; L.seen.add(mv); L.games++;
+    if (!L.lc) { L.lc = 1; (async () => { try { for (const mv of await lichessBand(key)) { if (L.seen.has(mv)) continue; L.seen.add(mv); L.games++;
       R.loadGame(START, []); const sans = mv.split(" ");
       for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), legal = R.legalMoves(), m = legal.find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break; countFeats(L.feats, legal, R.moveUci(m)); R.makeMove(m); }
-      await new Promise(r => setTimeout(r, 0)); } } catch (e) { console.warn("lichess games unavailable", e); } }
+      await new Promise(r => setTimeout(r, 0)); } } catch (e) { console.warn("lichess games unavailable", e); } })(); }   // in the background: never holds up a move
     L.at = Date.now(); LEARN.book[key] = L; delete LEARN.loading[key]; return L;
   })();
 }
