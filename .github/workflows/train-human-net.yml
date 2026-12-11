@@ -1,0 +1,36 @@
+# Builds ChillChess's human network: a month of real Lichess games, up to 3,000 games for every 25-point rating
+# step from 400 to 3000, trained into one network that plays like a human of any exact rating.
+# Run it from the Actions tab ("Run workflow"); it also reruns on the 2nd of every month.
+name: Train human network
+on:
+  workflow_dispatch:
+    inputs:
+      month: { description: "Lichess database month (YYYY-MM)", default: "2019-01" }
+      per_bucket: { description: "Games per 25-point rating step", default: "3000" }
+  schedule: [{ cron: "17 6 2 * *" }]
+permissions: { contents: write }
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install numpy python-chess zstandard requests && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Gather games
+        env:
+          DB_URL: https://database.lichess.org/standard/lichess_db_standard_rated_${{ github.event.inputs.month || '2019-01' }}.pgn.zst
+          PER_BUCKET: ${{ github.event.inputs.per_bucket || '3000' }}
+          SCAN_SECONDS: "7200"
+          OUT_DIR: /tmp/out
+        run: mkdir -p /tmp/out && python tools/build.py
+      - name: Train
+        env: { OUT_DIR: /tmp/out, EPOCHS: "8", H1: "1024" }
+        run: python tools/train.py
+      - name: Publish to the site
+        run: |
+          cp /tmp/out/human_model_1.bin /tmp/out/human_model_2.bin /tmp/out/human_meta.json .
+          git config user.name "chillchess-bot" && git config user.email "actions@users.noreply.github.com"
+          git add human_model_1.bin human_model_2.bin human_meta.json
+          git commit -m "Human network from Lichess $(date +%Y-%m)" && git push
