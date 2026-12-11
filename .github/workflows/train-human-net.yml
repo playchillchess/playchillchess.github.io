@@ -28,9 +28,12 @@ jobs:
       - name: Train
         env: { OUT_DIR: /tmp/out, EPOCHS: "8", H1: "1024" }
         run: python tools/train.py
+      - name: Keep a copy of the model (downloadable from this run for 90 days)
+        uses: actions/upload-artifact@v4
+        with: { name: human-network, path: "/tmp/out/human_*", retention-days: 90 }
       - name: Publish to the site
         run: |
           cp /tmp/out/human_model_1.bin /tmp/out/human_model_2.bin /tmp/out/human_meta.json .
           git config user.name "chillchess-bot" && git config user.email "actions@users.noreply.github.com"
           git add human_model_1.bin human_model_2.bin human_meta.json
-          git commit -m "Human network from Lichess $(date +%Y-%m)" && git push
+          git commit -m "Human network from Lichess $(date +%Y-%m)" && for i in 1 2 3 4 5; do git pull --rebase origin main && git push && break; sleep 10; done
