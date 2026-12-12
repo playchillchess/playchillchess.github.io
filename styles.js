@@ -129,6 +129,8 @@ function styledThink(core, params) {
 }
 // Synapse 5.5's human-like move choice at a set Elo, plus the style's preferences
 function styledHumanMove(core, params) {
+  // the Elo levels were calibrated with Synapse 5.5's search, so the human mode keeps using it (thinkJS in Synapse 6)
+  const hThink = core.thinkJS || core.think;
   // shallow human search can't see sacrifice payoffs, so material-giving terms are left out here
   const W = Object.assign({}, STYLES[params.style] || {}); delete W.sacLove; if (W.gambit) W.gambit = 15;
   const elo = Math.max(20, Math.min(3400, params.elo | 0));
@@ -159,7 +161,7 @@ function styledHumanMove(core, params) {
     let v; const st = core.status();
     if (st === "checkmate") v = 29000; else if (st) v = 0;
     else if (blunder) v = -quick();
-    else { const r = core.think({ depth: d, time: per, clock: null, contempt }, null); v = -r.score; }
+    else { const r = hThink({ depth: d, time: per, clock: null, contempt }, null); v = -r.score; }
     const chk = core.inCheck(); sty += styleAfter(core, W);
     core.unmakeMove();
     let nat = elo < 2200 ? (recap ? 40 : 0) + (cap ? 15 : 0) + (chk ? 12 : 0) : 0;
@@ -188,9 +190,9 @@ function styledHumanMove(core, params) {
     const keepPiece = Math.min(1, 1.6 * Math.exp(-(elo - 400) / 500)), keepQueen = keepPiece * keepPiece;
     let ref = null;
     const lossOf = x => {
-      if (ref === null) { const r = core.think({ depth: 3, time: 40, clock: null }, null); ref = r.score; }
+      if (ref === null) { const r = hThink({ depth: 3, time: 40, clock: null }, null); ref = r.score; }
       core.makeMove(x.m); const st = core.status(); let v;
-      if (st === "checkmate") v = 29000; else if (st) v = 0; else v = -core.think({ depth: 2, time: 25, clock: null }, null).score;
+      if (st === "checkmate") v = 29000; else if (st) v = 0; else v = -hThink({ depth: 2, time: 25, clock: null }, null).score;
       core.unmakeMove(); return ref - v;
     };
     for (let tries = 0; tries < 4; tries++) {
