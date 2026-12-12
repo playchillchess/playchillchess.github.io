@@ -16,7 +16,6 @@ function mateIn(score) { // moves to mate from side to move POV, or 0
   const plies = MATE - Math.abs(score);
   return (score > 0 ? 1 : -1) * Math.ceil(plies / 2);
 }
-// ---- Synapse puzzle generator: self-play until someone slips, then keep positions with one clearly best move ----
 const PZ_START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const PZ_VAL = [0, 100, 320, 330, 500, 900, 0];
 function pzMoveScore(m, ms) { // stm POV score after m, searched for ms
@@ -56,7 +55,6 @@ function pzBuild(fen, base) {
   }
   if (line.length % 2 === 0) line.pop();             // finish on the solver's move
   if (!line.length) return null;
-  // difficulty: how deep the engine has to look before it finds the first move and keeps it
   core.loadGame(fen, base); let need = 9;
   for (let d = 1; d <= 8; d++) { const r = core.think({ depth: d, time: 0, clock: null }, null); if (r.best === line[0]) { need = d; let stable = true; for (let e = d + 1; e <= Math.min(8, d + 2); e++) if (core.think({ depth: e, time: 0, clock: null }, null).best !== line[0]) { stable = false; break; } if (stable) break; need = 9; } }
   const solverMoves = (line.length + 1) / 2;
@@ -125,7 +123,6 @@ self.onmessage = (ev) => {
         const st = core.status();
         if (st) { evals.push(st === "checkmate" ? (core.side() ? 10000 : -10000) : 0); bests.push(null); mates.push(0); }
         else {
-          // full reviews: 1.5-2 s per position, more for busier positions (more legal moves, checks)
           const tt = d.timeMax ? Math.max(d.timeMin, Math.min(d.timeMax, d.timeMin + (core.legalMoves().length - 15) * 20 + (core.inCheck() ? 150 : 0))) : (d.time || 250);
           const r = core.think({ depth: 0, time: tt, clock: null }, null);
           evals.push(whitePov(r.score)); bests.push(r.best); mates.push(mateIn(r.score) * (core.side() ? -1 : 1));
