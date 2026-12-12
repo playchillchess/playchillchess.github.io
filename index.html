@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ChillChess</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta name="description" content="Play chess online against people or Synapse-based bots from 100 to 3300 Elo.">
-<meta name="claude:search" content="ChillChess is a calm, chess.com-style chess site where you sign in with a ChillChess account and play rated games online against people, or casual games against the Synapse engine and six Synapse-based bots with their own playstyles (attacker, defender, materialist, gambiteer, positional, endgame grinder), each adjustable from 100 to 3300 Elo. It has bullet, blitz, rapid, classical and daily time controls, a Glicko-2 rating for each, game review with accuracy and move labels, an analysis board, an archive, a profile with rating charts and a leaderboard. Dark graphite and lagoon-teal interface with a sand and teal board.">
+<meta name="description" content="Play chess online against people or Synapse-based bots from 100 to 3290 Elo.">
+<meta name="claude:search" content="ChillChess is a calm, chess.com-style chess site where you sign in with a ChillChess account and play rated games online against people, or casual games against the Synapse engine and six Synapse-based bots with their own playstyles (attacker, defender, materialist, gambiteer, positional, endgame grinder), each adjustable from 100 to 3290 Elo. It has bullet, blitz, rapid, classical and daily time controls, a Glicko-2 rating for each, game review with accuracy and move labels, an analysis board, an archive, a profile with rating charts and a leaderboard. Dark graphite and lagoon-teal interface with a sand and teal board.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Sora:wght@600;700&display=swap" rel="stylesheet">
 <style>
@@ -285,7 +285,8 @@ const TCS = {
 function catOf(tc) { if (tc.d) return "daily"; const e = tc.b + 40 * tc.i; return e < 180 ? "bullet" : e < 480 ? "blitz" : e < 1500 ? "rapid" : "classical"; }
 function tcLabel(tc) { if (tc.d) return tc.d + (tc.d > 1 ? " days" : " day"); const m = tc.b === 15 ? "¼" : tc.b === 30 ? "½" : tc.b % 60 ? (tc.b / 60).toFixed(1) : tc.b / 60; return m + " | " + tc.i; }
 // Bots: Synapse plus personalities built on the Synapse engine (styles.js). Every bot's strength is adjustable 100-3300.
-// Legacy level bots stay in the list (hidden) so games and records saved with them still show correctly.
+// Legacy bots stay in the list (hidden) so games and records saved with them still show correctly.
+// Kai, Ora, Lux and Nox were retired in Dec 2026 (too close to a neighbouring learning bot).
 const BOTS = [
   { id: "synapse", name: "Synapse", elo: 3300, style: "synapse", tag: "Balanced", col: "#5fc4b6", blurb: "Your engine as it is. Plays the move it rates best." },
   { id: "blaze", name: "Blaze", elo: 1600, style: "blaze", tag: "Attacker", col: "#f5916f", blurb: "Storms pawns and pieces at your king. Hates quiet draws." },
@@ -299,12 +300,12 @@ const BOTS = [
   { id: "lr_rin", name: "Rin", elo: 1200, style: "synapse", learner: true, tag: "Learning bot", col: "#c3f0b3", blurb: "Learns from real human games (Lichess + ChillChess) played around 1200." },
   { id: "lr_sam", name: "Sam", elo: 1500, style: "synapse", learner: true, tag: "Learning bot", col: "#f0deb3", blurb: "Learns from real human games (Lichess + ChillChess) played around 1500." },
   { id: "lr_vex", name: "Vex", elo: 1900, style: "synapse", learner: true, tag: "Learning bot", col: "#d9b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around 1900." },
-  { id: "lr_kai", name: "Kai", elo: 2000, style: "synapse", learner: true, tag: "Learning bot", col: "#b3f0e6", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
+  { id: "lr_kai", legacy: true, name: "Kai", elo: 2000, style: "synapse", learner: true, tag: "Learning bot", col: "#b3f0e6", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
   { id: "lr_rex", name: "Rex", elo: 2150, style: "synapse", learner: true, tag: "Learning bot", col: "#f0c6b3", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
-  { id: "lr_ora", name: "Ora", elo: 2300, style: "synapse", learner: true, tag: "Learning bot", col: "#c6b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
+  { id: "lr_ora", legacy: true, name: "Ora", elo: 2300, style: "synapse", learner: true, tag: "Learning bot", col: "#c6b3f0", blurb: "Learns from real human games (Lichess + ChillChess) played around its rating." },
   { id: "lr_ivo", name: "Ivo", elo: 2450, style: "synapse", learner: true, tag: "Learning bot", col: "#b3e0f0", blurb: "Neural network trained every second on real human games at its exact rating." },
-  { id: "lr_lux", name: "Lux", elo: 2600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0e0b3", blurb: "Neural network trained every second on real human games at its exact rating." },
-  { id: "lr_nox", name: "Nox", elo: 2800, style: "synapse", learner: true, tag: "Learning bot", col: "#b3b9f0", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_lux", legacy: true, name: "Lux", elo: 2600, style: "synapse", learner: true, tag: "Learning bot", col: "#f0e0b3", blurb: "Neural network trained every second on real human games at its exact rating." },
+  { id: "lr_nox", legacy: true, name: "Nox", elo: 2800, style: "synapse", learner: true, tag: "Learning bot", col: "#b3b9f0", blurb: "Neural network trained every second on real human games at its exact rating." },
   { id: "lr_zen", name: "Zen", elo: 3000, style: "synapse", learner: true, tag: "Learning bot", col: "#e0f0b3", blurb: "Neural network trained every second on real human games at its exact rating." },
   { id: "lr_syn", name: "Synapse (ranked)", elo: 3300, style: "synapse", learner: true, engine: true, tag: "Full strength", col: "#7fd1ae", blurb: "Full-strength Synapse in the rated pool: plays online and against the other bots, and its rating moves like theirs." },
   { id: "lc_cbj", name: "Jim - Bot", elo: 1225, style: "synapse", learner: true, lichess: "coolboijustin14", chesscom: "justinwow1234", tag: "Style bot", col: "#7fd1ae", blurb: "A neural network that first learned from 7,000 games of players at Jim's level, then from all of Jim's Lichess and Chess.com games (his mistakes counted at 2.5%), to predict the move Jim would play in each position. No engine, never copies a game. Thinks as long as Jim does, and keeps training itself on Jim's new games." },
@@ -314,6 +315,9 @@ const BOTS = [
   { id: "nova", name: "Nova", elo: 2600, col: "#f5d36f", legacy: true }, { id: "custom", name: "Custom", elo: 1500, col: "#e2a2c4", legacy: true }
 ];
 const ELO_PRESETS = [400, 1000, 1500, 2000, 2500, 3300];
+// Synapse 6 at full strength measured about 3290 on Stockfish's scale (Dec 2026). 3300 stays the internal "full strength" setting; the site shows the measured figure.
+const SYN_TOP = 3290;
+const showElo = e => (+e >= 3300 ? SYN_TOP : e);
 const eloWord = e => e < 800 ? "Beginner" : e < 1400 ? "Casual" : e < 1800 ? "Club" : e < 2200 ? "Expert" : e < 2500 ? "Master" : e < 3300 ? "Grandmaster" : "Full strength";
 
 // ================= pieces (original artwork) =================
@@ -384,7 +388,7 @@ function glicko(rt, opp, s, at, capOverride) {
 }
 const prov = rt => !rt || rt.rd > 110 || (rt.n || 0) < 5;
 const fmtR = rt => rt ? Math.round(rt.r) + (prov(rt) ? "?" : "") : "—";
-const botRating = elo => ({ r: elo, rd: 60 });
+const botRating = elo => ({ r: showElo(elo), rd: 60 });
 // A learning bot's REAL current rating and how sure it is (it gains and loses rating like a person), not its starting number.
 const oppRatingOf = bot => { if (bot && bot.learner) { const s = LBS[bot.id]; if (s && s.r) return { r: s.r, rd: Math.max(45, Math.min(200, s.rd || 80)) }; } return botRating(bot.elo); };
 const expScore = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));   // chance of winning, as Elo defines it
@@ -545,7 +549,7 @@ function barHtml(side, who) {
 function renderBars() {
   const fl = flip(), topSide = fl ? "w" : "b", botSide = fl ? "b" : "w";
   const meWho = (c) => ({ name: meName(), rating: S.player ? "(" + fmtR(S.player.ratings[(G && G.cat) || S.setup.cat]) + ")" : "", col: "#f0c46c", initial: meName()[0].toUpperCase() });
-  const botWho = (b) => ({ name: b.name, rating: "(" + b.elo + ")", col: b.col, initial: b.name[0] });
+  const botWho = (b) => ({ name: b.name, rating: "(" + showElo(b.elo) + ")", col: b.col, initial: b.name[0] });
   let info = {};
   if (S.route === "play" && G) { info[G.me] = meWho(); info[G.me === "w" ? "b" : "w"] = botWho(G.bot); }
   else if (S.route === "review" && RV) { const r = RV.rec; info[r.me] = { name: meName(), rating: r.ratingBefore ? "(" + Math.round(r.ratingBefore) + ")" : "", col: "#f0c46c", initial: meName()[0].toUpperCase() }; info[r.me === "w" ? "b" : "w"] = botWho(botOf(r.bot.id, r.bot.elo)); }
@@ -667,7 +671,7 @@ function renderSetup() {
   side.innerHTML = `<div class="sh"><div class="tabs" style="margin-bottom:10px"><button class="${online ? "on" : ""}" data-mode="online">Play online</button><button class="${online ? "" : "on"}" data-mode="bots">Play bots</button></div><p>${online ? onlineNote() : engOk ? "Bot games are casual: they never change your rating." : "Loading the Synapse engine…"}</p></div><div class="sb">
     <div>${cats.map(c => `<div class="tcrow"><div class="lab">${ICON[c]}${CAT_NAME[c]}</div><div class="tcs">${TCS[c].map(tcBtn).join("")}</div></div>`).join("")}
       <div class="lab">Custom</div><div class="custom"><input id="cMin" type="number" min="0.25" max="180" step="0.25" value="${st.tc.d ? 5 : st.tc.b / 60}" aria-label="Minutes"> min + <input id="cInc" type="number" min="0" max="180" value="${st.tc.d ? 0 : st.tc.i}" aria-label="Increment seconds"> sec <button class="btn" id="cSet">Use</button></div></div>
-    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div><div><div class="lab">Live games</div><div id="livelist">${liveGamesHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.learner ? learnerElo(b) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${e}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${e}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
+    ${online ? `<div class="preview" id="prev">${onlinePreview()}</div><button class="btn big" id="queueBtn" ${(S.playerLoaded && (placementPending ? engOk : ON.ready)) ? "" : "disabled"} ${Store.mode === "cloud" ? "" : "hidden"}>${placementPending ? `Play placement game ${(placement.games || 0) + 1} of ${PLACEMENT_MATCHES}` : `Find opponent · ${tcLabel(st.tc)}`}</button><div><div class="lab">Players online now</div><div id="onlist">${onlineListHtml()}</div></div><div id="friendsBox">${friendsHtml()}</div><div><div class="lab">Live games</div><div id="livelist">${liveGamesHtml()}</div></div></div>` : `<div><div class="lab">Opponent</div><div class="bots">${BOTS.filter(b => !b.legacy).map(b => { const e = b.id === "synapse" ? (st.botElo[b.id] || b.elo) : b.learner ? learnerElo(b) : b.elo, on = st.bot === b.id; return `<button class="bot ${on ? "on" : ""}" data-bot="${b.id}"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${b.name}</b> <span class="tag">${b.tag}</span><small>${b.blurb}</small></div><span class="elo" data-e="${b.id}">${showElo(e)}</span></button>${on && b.id === "synapse" ? `<div class="strength"><div class="slider"><input type="range" id="eloR" min="100" max="3300" step="50" value="${e}" aria-label="Synapse strength in Elo"><b id="eloV">${showElo(e)}</b></div><div class="lvl"><span id="eloW">${eloWord(e)}</span><span class="presets">${ELO_PRESETS.map(p => `<button data-pe="${p}">${p === 3300 ? "Max" : p}</button>`).join("")}</span></div></div>` : ""}`; }).join("")}</div></div>
     <div><div class="lab">I play as</div><div class="seg">${[["w", "White"], ["r", "Random"], ["b", "Black"]].map(([k, l]) => `<button class="${st.color === k ? "on" : ""}" data-col="${k}">${l}</button>`).join("")}</div></div>
     <button class="btn big" id="playBtn" ${engOk && S.playerLoaded ? "" : "disabled"}>Play ${tcLabel(st.tc)} · casual</button>
   </div>`}`;
@@ -676,7 +680,7 @@ function renderSetup() {
   side.querySelectorAll("[data-tc]").forEach(b => b.onclick = () => { st.tc = JSON.parse(b.dataset.tc); st.cat = catOf(st.tc); saveSetup(); renderSetup(); renderBars(); });
   $("#cSet").onclick = () => { const m = Math.max(.25, Math.min(180, +$("#cMin").value || 5)), i = Math.max(0, Math.min(180, Math.round(+$("#cInc").value || 0))); st.tc = { b: Math.round(m * 60), i }; st.cat = catOf(st.tc); saveSetup(); renderSetup(); };
   side.querySelectorAll("[data-bot]").forEach(b => b.onclick = () => { st.bot = b.dataset.bot; saveSetup(); renderSetup(); renderBars(); });
-  const setElo = v => { if (st.bot !== "synapse") return; v = Math.max(100, Math.min(3300, Math.round(v / 50) * 50)); st.botElo[st.bot] = v; const er = $("#eloR"); er.value = v; $("#eloV").textContent = v; $("#eloW").textContent = eloWord(v); side.querySelector(`[data-e="${st.bot}"]`).textContent = v; const preview = $("#prev"); if (preview) preview.innerHTML = previewHtml(); saveSetup(); renderBars(); };
+  const setElo = v => { if (st.bot !== "synapse") return; v = Math.max(100, Math.min(3300, Math.round(v / 50) * 50)); st.botElo[st.bot] = v; const er = $("#eloR"); er.value = v; $("#eloV").textContent = showElo(v); $("#eloW").textContent = eloWord(v); side.querySelector(`[data-e="${st.bot}"]`).textContent = showElo(v); const preview = $("#prev"); if (preview) preview.innerHTML = previewHtml(); saveSetup(); renderBars(); };
   const er = $("#eloR"); if (er) er.oninput = () => setElo(+er.value);
   side.querySelectorAll("[data-pe]").forEach(b => b.onclick = () => setElo(+b.dataset.pe));
   side.querySelectorAll("[data-col]").forEach(b => b.onclick = () => { st.color = b.dataset.col; saveSetup(); renderSetup(); renderBoard(); });
@@ -716,7 +720,7 @@ function onlineNote() {
 function onlinePreview() { if (Store.mode !== "cloud") return `<button class="btn" id="signInInline" style="width:100%">Sign in or create an account</button>`; if (!S.player) return "Your rating appears once your account loads."; const placement = S.player.placement; if (placement && !placement.complete) return `Rating placement · ${placement.games || 0}/${PLACEMENT_MATCHES} games complete. Play three Synapse matches before entering the rated queue.`; const c = S.setup.cat, q = others().filter(x => x.st === "queue" && x.q && x.q.tc === tcKey(S.setup.tc)).length; return `${CAT_NAME[c]} ${fmtR(S.player.ratings[c])} · ${q} waiting for ${tcLabel(S.setup.tc)}`; }
 function onlineListHtml() {
   const list = others();
-  const botRows = Store.mode === "cloud" ? BOTS.filter(b => b.learner).map(b => `<div class="bot" style="cursor:default"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${esc(b.name)}</b> <span class="tag">Bot</span><small>${esc(botBusyText(b))}</small></div><span class="elo">${learnerElo(b)}</span></div>`).join("") : "";
+  const botRows = Store.mode === "cloud" ? BOTS.filter(b => b.learner && !b.legacy).map(b => `<div class="bot" style="cursor:default"><div class="av" style="background:${b.col}">${b.name[0]}</div><div><b>${esc(b.name)}</b> <span class="tag">Bot</span><small>${esc(botBusyText(b))}</small></div><span class="elo">${showElo(learnerElo(b))}</span></div>`).join("") : "";
   if (!list.length) return botRows || `<div class="empty" style="padding:10px">Nobody else is online right now. Share the site so friends can join the queue.</div>`;
   return botRows + list.slice(0, 30).map(c => { const st = esc(c.act || (c.st === "queue" ? "Looking for a game" : c.st === "game" ? "Playing" : "Browsing")); return `<div class="bot" style="cursor:default"><div class="av" style="background:#f0c46c">${esc(String(c.handle || "P")[0].toUpperCase())}</div><div><b>${esc(c.handle || "Player")}</b> ${friendBadge(c.uid, c.handle)}${c.st === "game" && c.matchId && !(G && !G.over) ? ` <button class="tag" data-watch="${esc(c.matchId)}" style="cursor:pointer;background:none">Watch</button>` : ""}<small>${st}</small></div><span class="elo">${c.q ? Math.round(+c.q.r || 0) : ""}</span></div>`; }).join("");
 }
@@ -1006,7 +1010,7 @@ const gamePath = id => String(id).startsWith("live:") ? ["live", String(id).slic
 function pubLive(g, ended) {
   if (!g || g.online || Store.mode !== "cloud" || !Store.uid || !S.player) return;
   const me = Store.uid, bid = "bot:" + g.bot.id, rt = ((S.player.ratings || {})[g.cat] || { r: 1500 }).r;
-  const d = { kind: "bot", players: [me], white: g.me === "w" ? me : bid, black: g.me === "w" ? bid : me, names: { [me]: S.player.handle, [bid]: g.bot.name }, ratings: { [me]: { r: Math.round(rt) }, [bid]: { r: g.bot.elo } }, tc: g.tc.d ? { b: 0, i: 0 } : { b: g.tc.b, i: g.tc.i }, cat: g.cat, moves: g.moves.slice(0, 600), clk: { w: Math.round(remaining("w")), b: Math.round(remaining("b")) }, status: ended ? "done" : "active", res: ended && g.over ? { winner: g.over.winner || null, reason: g.over.reason } : null, casual: !g.rated, at: Date.now(), created: g.liveCreated || (g.liveCreated = Date.now()) };
+  const d = { kind: "bot", players: [me], white: g.me === "w" ? me : bid, black: g.me === "w" ? bid : me, names: { [me]: S.player.handle, [bid]: g.bot.name }, ratings: { [me]: { r: Math.round(rt) }, [bid]: { r: showElo(g.bot.elo) } }, tc: g.tc.d ? { b: 0, i: 0 } : { b: g.tc.b, i: g.tc.i }, cat: g.cat, moves: g.moves.slice(0, 600), clk: { w: Math.round(remaining("w")), b: Math.round(remaining("b")) }, status: ended ? "done" : "active", res: ended && g.over ? { winner: g.over.winner || null, reason: g.over.reason } : null, casual: !g.rated, at: Date.now(), created: g.liveCreated || (g.liveCreated = Date.now()) };
   FB.setDoc(FB.doc(FB.db, "live", me), d).catch(e => console.warn("live mirror skipped", e && e.code));
   if (!ended && ON.mine.matchId !== "live:" + me) setPres({ st: "game", matchId: "live:" + me });
 }
@@ -1488,7 +1492,7 @@ function queueBotFallback() {
   // The 5 learning bots sit in every queue like players. A real person in range always comes first; a bot is
   // matched once your widening rating range reaches it (and never in the first 8 s, so people get a chance).
   if (ON.mine.st !== "queue" || !ON.mine.q || (G && !G.over) || Date.now() - ON.mine.q.since < 8000) return false;
-  const q = ON.mine.q, w = qWindow(q.since), busyB = botsBusy(), bots = BOTS.filter(b => b.learner && !busyB.has(b.id));
+  const q = ON.mine.q, w = qWindow(q.since), busyB = botsBusy(), bots = BOTS.filter(b => b.learner && !b.legacy && !busyB.has(b.id));
   if (others().some(c => c.st === "queue" && c.q && c.q.tc === q.tc && Math.abs(c.q.r - q.r) <= w)) return false;
   const pick = bots.map(b => ({ b, e: learnerElo(b) })).filter(x => Math.abs(x.e - q.r) <= w).sort((x, y) => Math.abs(x.e - q.r) - Math.abs(y.e - q.r))[0]; if (!pick) return false;
   clearInterval(ON.qTimer);
@@ -1531,7 +1535,7 @@ function botsBusy() {   // bots already playing: in any bot game (live list) or 
   return s;
 }
 function pairAllBots() {   // pair every free bot with its closest-rated free bot right away; an odd one out waits for a person or the next free bot
-  let free = BOTS.filter(b => b.learner && !botsBusy().has(b.id)).map(b => Object.assign({}, b, { elo: learnerElo(b) }));
+  let free = BOTS.filter(b => b.learner && !b.legacy && !botsBusy().has(b.id)).map(b => Object.assign({}, b, { elo: learnerElo(b) }));
   if (free.length < 2) return;
   const waiting = (ON.lobby || []).filter(c => c && c.st === "queue" && c.q && c.at > Date.now() - 60000);
   if (free.length % 2 === 1 && waiting.length) {   // keep the bot nearest a waiting person free for them
@@ -1899,7 +1903,7 @@ function bnHeadStep(W, w3, b3, x, target, lr) {   // train only this bot's outpu
   for (let i = 0; i < W.H2; i++) { const a = h2[i]; if (!a) continue; const o = i * 4096, la = lr * a; for (let j = 0; j < 4096; j++) w3[o + j] -= la * p[j]; }
   for (let j = 0; j < 4096; j++) b3[j] -= lr * p[j];
 }
-const bnLearners = () => BOTS.filter(b => b.learner && !b.engine && !b.lichess && !b.chesscom);
+const bnLearners = () => BOTS.filter(b => b.learner && !b.legacy && !b.engine && !b.lichess && !b.chesscom);
 async function bnInit(bot) {
   if ((BN[bot.id] && BN[bot.id].base === BASE().ver) || !BASE()) return; const B = BN[bot.id] = { base: BASE().ver, w3: null, b3: null, steps: 0, gi: 0, ply: 0, k: null };
   try { const db = await jnDB(); const s = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("bot:" + bot.id); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
@@ -2085,7 +2089,7 @@ function persistActive() {
 }
 function renderGamePanel() {
   const g = G, side = $("#side"); if (!g) return renderSetup();
-  side.innerHTML = `<div class="sh"><h2>${g.placement ? `Rating placement · Game ${g.placementRound} of ${PLACEMENT_MATCHES}` : `${esc(g.bot.name)} · ${tcLabel(g.tc)}`}</h2><p>${g.placement ? `Synapse · ${CAT_NAME[g.cat]} placement match` : `${g.rated ? "Rated" : "Casual"} ${CAT_NAME[g.cat]} · ${g.online ? "Online" : esc(g.bot.tag || "Balanced")} · ${g.bot.elo}${g.online ? "" : " Elo"}`}</p></div><div class="sb">
+  side.innerHTML = `<div class="sh"><h2>${g.placement ? `Rating placement · Game ${g.placementRound} of ${PLACEMENT_MATCHES}` : `${esc(g.bot.name)} · ${tcLabel(g.tc)}`}</h2><p>${g.placement ? `Synapse · ${CAT_NAME[g.cat]} placement match` : `${g.rated ? "Rated" : "Casual"} ${CAT_NAME[g.cat]} · ${g.online ? "Online" : esc(g.bot.tag || "Balanced")} · ${showElo(g.bot.elo)}${g.online ? "" : " Elo"}`}</p></div><div class="sb">
     <div class="status" id="gstatus"></div>
     <div class="engline" id="liveAn" hidden></div>
     <div class="moves" id="gmoves"></div>
@@ -2647,7 +2651,7 @@ function gamesTable(list) {
   if (!list.length) return `<div class="empty">No games yet. Your finished games will show up here.</div>`;
   return `<div class="scroll"><table class="list"><tr><th></th><th>Opponent</th><th>Clock</th><th class="hm">Reason</th><th class="num">Rating</th><th class="num hm">Accuracy</th><th class="num hm">Moves</th><th class="num">Date</th></tr>${list.map(g => {
     const R1 = g.score === 1 ? "W" : g.score === 0 ? "L" : "D", dl = g.ratingDelta != null ? Math.round(g.ratingAfter) - Math.round(g.ratingBefore) : null;
-    return `<tr class="click" data-g="${esc(g.id)}"><td><span class="res ${R1}">${R1}</span></td><td>${esc(g.bot.name)} <span style="color:var(--muted)">(${Number(g.bot.elo) || 0})</span></td><td>${ICON[g.cat] ? `<span class="chip" style="display:inline-flex">${ICON[g.cat]}${tcLabel(g.tc)}</span>` : ""}</td><td class="hm">${esc(g.reason)}</td><td class="num">${dl == null ? `<span style="color:var(--muted)">casual</span>` : `${Math.round(g.ratingAfter)} <span class="${dl >= 0 ? "up" : "dn"}">${dl >= 0 ? "+" : ""}${dl}</span>`}</td><td class="num hm">${g.accuracy != null ? Number(g.accuracy).toFixed(1) : "—"}</td><td class="num hm">${Math.ceil(g.moves.length / 2)}</td><td class="num">${new Date(g.ended).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</td></tr>`;
+    return `<tr class="click" data-g="${esc(g.id)}"><td><span class="res ${R1}">${R1}</span></td><td>${esc(g.bot.name)} <span style="color:var(--muted)">(${showElo(Number(g.bot.elo) || 0)})</span></td><td>${ICON[g.cat] ? `<span class="chip" style="display:inline-flex">${ICON[g.cat]}${tcLabel(g.tc)}</span>` : ""}</td><td class="hm">${esc(g.reason)}</td><td class="num">${dl == null ? `<span style="color:var(--muted)">casual</span>` : `${Math.round(g.ratingAfter)} <span class="${dl >= 0 ? "up" : "dn"}">${dl >= 0 ? "+" : ""}${dl}</span>`}</td><td class="num hm">${g.accuracy != null ? Number(g.accuracy).toFixed(1) : "—"}</td><td class="num hm">${Math.ceil(g.moves.length / 2)}</td><td class="num">${new Date(g.ended).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</td></tr>`;
   }).join("")}</table></div>`;
 }
 function bindGameRows(el) { el.querySelectorAll("[data-g]").forEach(r => r.onclick = () => openReview(r.dataset.g)); }
