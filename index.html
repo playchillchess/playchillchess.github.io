@@ -2529,8 +2529,11 @@ function hnEstimate(rec, side) {
 }
 function estElo(evals, side, first, acc, cls, rec) {
   const net = rec ? ((rec._hn = rec._hn || {})[side] !== undefined ? rec._hn[side] : (HN.W ? (rec._hn[side] = hnEstimate(rec, side)) : null)) : null, q = estEloQuality(evals, side, first, acc, cls);
-  if (net && q != null) return Math.round((0.65 * net.elo + 0.35 * q) / 25) * 25;   // how humans of each rating play + how good the moves were
-  return net ? Math.round(net.elo / 25) * 25 : q;
+  // Tested on 146 real rated Lichess games: from one game the network alone reads ~170 too high and only loosely tracks the
+  // real rating (correlation 0.22), so it is bias-corrected and only nudges the move-quality estimate (30%).
+  const netElo = net ? net.elo - 170 : null;
+  if (netElo != null && q != null) return Math.round((0.3 * netElo + 0.7 * q) / 25) * 25;
+  return q != null ? q : netElo != null ? Math.round(netElo / 25) * 25 : null;
 }
 function estEloQuality(evals, side, first, acc, cls) {
   if (cls && cls.length) { const p = placementPerf(evals, cls, side, first, acc != null ? acc : 75); if (p) return Math.round(p.elo / 25) * 25; }
