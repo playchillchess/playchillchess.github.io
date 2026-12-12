@@ -845,7 +845,7 @@ function initRoom() {
   ON.ready = true; setPres({ st: "idle" });
   document.addEventListener("visibilitychange", () => setPres({}));
   initFriends(); initBotStats(); initBotGames();
-  setInterval(() => { if (ON.ready) setPres({}); }, 20000);
+  setInterval(() => { if (ON.ready) setPres({}); }, 40000);
   addEventListener("pagehide", () => { try { FB.setDoc(FB.doc(FB.db, "lobby", Store.uid), { uid: Store.uid, st: "idle", at: 0 }); } catch (e) {} });
   if (S.route === "play" && !G) renderSetup();
 }
@@ -1008,6 +1008,7 @@ const SP = { id: null, m: null, unsub: null, at: 0 };
 const gamePath = id => String(id).startsWith("live:") ? ["live", String(id).slice(5)] : String(id).startsWith("bg:") ? ["botgames", String(id).slice(3)] : ["matches", id];
 // Every bot/placement game a signed-in player plays is mirrored to live/{uid} so anyone can spectate it.
 function pubLive(g, ended) {
+  if (!ended && g.moves.length > 1 && Date.now() - (g.liveAt || 0) < 10000) return; g.liveAt = Date.now();
   if (!g || g.online || Store.mode !== "cloud" || !Store.uid || !S.player) return;
   const me = Store.uid, bid = "bot:" + g.bot.id, rt = ((S.player.ratings || {})[g.cat] || { r: 1500 }).r;
   const d = { kind: "bot", players: [me], white: g.me === "w" ? me : bid, black: g.me === "w" ? bid : me, names: { [me]: S.player.handle, [bid]: g.bot.name }, ratings: { [me]: { r: Math.round(rt) }, [bid]: { r: showElo(g.bot.elo) } }, tc: g.tc.d ? { b: 0, i: 0 } : { b: g.tc.b, i: g.tc.i }, cat: g.cat, moves: g.moves.slice(0, 600), clk: { w: Math.round(remaining("w")), b: Math.round(remaining("b")) }, status: ended ? "done" : "active", res: ended && g.over ? { winner: g.over.winner || null, reason: g.over.reason } : null, casual: !g.rated, at: Date.now(), created: g.liveCreated || (g.liveCreated = Date.now()) };
@@ -1542,7 +1543,9 @@ function pairAllBots() {   // pair every free bot with its closest-rated free bo
     const p = waiting[0].q.r; free.sort((x, y) => Math.abs(x.elo - p) - Math.abs(y.elo - p)); free = free.slice(1);
   }
   free.sort((x, y) => x.elo - y.elo);
-  for (let i = 0; i + 1 < free.length; i += 2) startBotGame(free[i], free[i + 1]);
+  const room = BOT_GAMES_MAX - Object.keys(BB.games).length; if (room <= 0) return;
+  const pairs = []; for (let i = 0; i + 1 < free.length; i += 2) pairs.push([free[i], free[i + 1]]);
+  pairs.sort(() => Math.random() - .5).slice(0, room).forEach(([a, b]) => startBotGame(a, b));
 }
 function startBotGame(a, b) {
   const busy = botsBusy();
@@ -1550,7 +1553,11 @@ function startBotGame(a, b) {
   const [w, bk] = Math.random() < .5 ? [a, b] : [b, a], id = "bb" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const gm = { id, w, b: bk, moves: [], clk: { w: 180000, b: 180000 }, created: Date.now() }; BB.games[id] = gm; pubBotGame(gm); setTimeout(() => stepBotGame(id), 2000);
 }
+// Free Firebase plan: about 20,000 writes a day for the WHOLE site. Saving every bot move used it up within minutes, which
+// stopped accounts, ratings, chat and online play for everyone. So bot games save at most every 30 s, and 3 run at once.
+const BOT_GAMES_MAX = 3, BOT_PUB_MS = 30000;
 function pubBotGame(gm, res) {
+  if (!res && gm.moves.length && Date.now() - (gm.pubAt || 0) < BOT_PUB_MS) return; gm.pubAt = Date.now();
   const W = "bot:" + gm.w.id, Bk = "bot:" + gm.b.id;
   FB.setDoc(FB.doc(FB.db, "botgames", gm.id), { kind: "botbot", host: Store.uid, white: W, black: Bk, names: { [W]: gm.w.name + " (bot)", [Bk]: gm.b.name + " (bot)" }, ratings: { [W]: { r: gm.w.elo }, [Bk]: { r: gm.b.elo } }, tc: { b: 180, i: 0 }, cat: "blitz", moves: gm.moves.slice(), clk: gm.clk, status: res ? "done" : "active", res: res || null, casual: false, at: Date.now(), created: gm.created }).catch(e => console.warn("botgame", e && e.code));
 }
@@ -1576,7 +1583,7 @@ async function stepBotGame(id) {
 function initBotGames() {
   if (Store.mode !== "cloud") return;
   FB.onSnapshot(FB.query(FB.collection(FB.db, "botgames"), FB.where("status", "==", "active")), s => {
-    BB.live = {}; const t = Date.now() - 45000; s.docs.forEach(d => { const x = d.data(); if (x && x.at > t) BB.live[d.id] = x; });
+    BB.live = {}; const t = Date.now() - 75000; s.docs.forEach(d => { const x = d.data(); if (x && x.at > t) BB.live[d.id] = x; });
     const ll = $("#livelist"); if (ll) { ll.innerHTML = liveGamesHtml(); bindWatch(); } const ol = $("#onlist"); if (ol && S.route === "play" && !G) ol.innerHTML = onlineListHtml();
   }, e => console.warn("botgames", e && e.code));
   clearInterval(BB.timer); BB.timer = setInterval(() => { if (isBotHost()) pairAllBots(); }, 3000);   // every free bot gets a game as soon as it's free
