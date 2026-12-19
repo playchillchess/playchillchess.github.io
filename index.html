@@ -42,6 +42,7 @@ nav.main a.on{color:var(--ink);background:var(--panel2)}
 .colist{display:grid;gap:6px;margin:10px 0}.colist .bot{text-align:left;width:100%;cursor:pointer}.colist small{display:block;color:var(--muted)}
 .corules{font-size:13px;margin:10px 0;color:var(--ink)}.corules small{color:var(--muted)}.cobar{height:8px;border-radius:4px;background:var(--panel2);margin:6px 0 4px;overflow:hidden}.cobar i{display:block;height:100%;background:var(--win);transition:width .3s}.cobar.bad i{background:var(--loss)}
 .colog{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.colog .mk{font-size:12px;padding:2px 6px;border-radius:6px;background:var(--panel2)}.colog .mk.blunder,.colog .mk.mistake{background:#e0533d33}.colog .mk.best,.colog .mk.book,.colog .mk.excellent{background:#3fa66a33}
+.conote{font-size:13px;color:var(--muted);margin:6px 0}.conote strong{color:var(--loss)}.cosum{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0;text-align:center}.cosum b{display:block;font-size:20px}.cosum span{font-size:11px;color:var(--muted)}
 .av.pic{background-size:cover!important;background-position:center;color:transparent}.av.big{width:64px;height:64px;font-size:28px;border-radius:14px}.pfhead{display:flex;gap:14px;align-items:center}
 .un{cursor:default;border-bottom:1px dotted transparent}.un:hover{border-bottom-color:var(--muted)}
 #hovercard{position:fixed;z-index:90;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.18);min-width:210px;pointer-events:none;font-size:14px}
@@ -1173,12 +1174,12 @@ function pzShowSolution() {
   setTimeout(step, 450);
 }
 // coach
-const CO_DRILLS = {"op":[{"n":"Italian Game","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6","e1g1","e8g8"]},{"n":"Ruy Lopez","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8"]},{"n":"Queen's Gambit Declined","s":"w","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","f8e7","e2e3","e8g8","g1f3","h7h6","g5h4","b7b6"]},{"n":"London System","s":"w","m":["d2d4","d7d5","c1f4","g8f6","e2e3","e7e6","g1f3","c7c5","c2c3","b8c6","b1d2","f8d6","f4g3","e8g8"]},{"n":"Sicilian Najdorf","s":"b","m":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6"]},{"n":"Caro-Kann","s":"b","m":["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6","h2h4","h7h6","g1f3","b8d7"]},{"n":"French Defence","s":"b","m":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","c1g5","f8e7","e4e5","f6d7","g5e7","d8e7","f2f4","e8g8"]},{"n":"King's Indian","s":"b","m":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6"]}],"mg":[{"n":"Isolated queen's pawn","s":"w","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","g1f3","c7c5","c4d5","f6d5","e2e3","b8c6","f1d3","c5d4","e3d4","f8e7","e1g1","e8g8","f1e1","d5f6"],"t":"Use the open files and active pieces before Black blockades d5."},{"n":"Closed Ruy Lopez","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3","c6a5","b3c2","c7c5","d2d4","d8c7"],"t":"Slow manoeuvring: reroute the b1 knight and keep the centre stable."},{"n":"Sicilian attack","s":"w","m":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6","f2f3","f8e7","d1d2","e8g8","e1c1","b8d7"],"t":"Opposite-side castling: race your pawns at the black king."},{"n":"King's Indian centre","s":"b","m":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6","d4d5","c6e7","f3e1","f6d7","e1d3"],"t":"Push on the kingside while White plays on the queenside."},{"n":"Carlsbad structure","s":"b","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","f8e7","e2e3","e8g8","f1d3","b8d7","g1f3","f8e8","e1g1","c7c6","d1c2"],"t":"Hold the centre and watch for White's minority attack."},{"n":"French space","s":"b","m":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7","f2f4","c7c5","g1f3","b8c6","c1e3","c5d4","f3d4","f8c5","d1d2"],"t":"Hit White's centre with ...f6 and ...Qb6."}],"eg":[{"n":"Queen vs king","s":"w","f":"8/8/8/4k3/8/8/8/4K2Q w - - 0 1","g":"win","lim":18,"t":"Box the king in with the queen, then bring your king."},{"n":"Rook vs king","s":"w","f":"8/8/8/4k3/8/8/8/R3K3 w - - 0 1","g":"win","lim":30,"t":"Cut the king off with the rook and use your king for opposition."},{"n":"King and pawn","s":"w","f":"4k3/8/4K3/4P3/8/8/8/8 w - - 0 1","g":"win","lim":22,"t":"Your king in front of the pawn wins. Don't stalemate."},{"n":"Lucena position","s":"w","f":"1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1","g":"win","lim":30,"t":"Build a bridge with your rook to shield the king."},{"n":"Hold the draw","s":"b","f":"8/8/8/8/4k3/8/4P3/4K3 b - - 0 1","g":"draw","lim":25,"t":"Stay in front of the pawn and take the opposition."},{"n":"Philidor defence","s":"b","f":"4k3/8/r7/4PK2/8/8/8/1R6 b - - 0 1","g":"draw","lim":25,"t":"Keep your rook on the sixth rank until the pawn advances."}]}
-;
+const CO_DRILLS = {"op":[{"n":"Italian Game","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d3","d7d6","e1g1","e8g8"]},{"n":"Ruy Lopez","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8"]},{"n":"Queen's Gambit Declined","s":"w","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","f8e7","e2e3","e8g8","g1f3","h7h6","g5h4","b7b6"]},{"n":"London System","s":"w","m":["d2d4","d7d5","c1f4","g8f6","e2e3","e7e6","g1f3","c7c5","c2c3","b8c6","b1d2","f8d6","f4g3","e8g8"]},{"n":"Sicilian Najdorf","s":"b","m":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6"]},{"n":"Caro-Kann","s":"b","m":["e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5","e4g3","f5g6","h2h4","h7h6","g1f3","b8d7"]},{"n":"French Defence","s":"b","m":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","c1g5","f8e7","e4e5","f6d7","g5e7","d8e7","f2f4","e8g8"]},{"n":"King's Indian","s":"b","m":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6"]},{"n":"Scotch Game","s":"w","m":["e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6","e4e5","d8e7","d1e2","f6d5","c2c4","c8a6"]},{"n":"Vienna Game","s":"w","m":["e2e4","e7e5","b1c3","g8f6","f2f4","d7d5","f4e5","f6e4","g1f3","f8e7","d2d4","e8g8","f1d3","f7f5"]},{"n":"English Opening","s":"w","m":["c2c4","e7e5","b1c3","g8f6","g1f3","b8c6","g2g3","d7d5","c4d5","f6d5","f1g2","d5b6","e1g1","f8e7"]},{"n":"Catalan","s":"w","m":["d2d4","g8f6","c2c4","e7e6","g2g3","d7d5","f1g2","f8e7","g1f3","e8g8","e1g1","d5c4","d1c2","a7a6"]},{"n":"Scandinavian","s":"b","m":["e2e4","d7d5","e4d5","d8d5","b1c3","d5a5","d2d4","g8f6","g1f3","c8f5","f1c4","e7e6","c1d2","c7c6"]},{"n":"Slav Defence","s":"b","m":["d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4","a2a4","c8f5","e2e3","e7e6","f1c4","f8b4","e1g1","e8g8"]},{"n":"Nimzo-Indian","s":"b","m":["d2d4","g8f6","c2c4","e7e6","b1c3","f8b4","e2e3","e8g8","f1d3","d7d5","g1f3","c7c5","e1g1","b8c6"]},{"n":"Pirc Defence","s":"b","m":["e2e4","d7d6","d2d4","g8f6","b1c3","g7g6","g1f3","f8g7","f1e2","e8g8","e1g1","c7c6","a2a4","b8d7"]}],"mg":[{"n":"Isolated queen's pawn","s":"w","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","g1f3","c7c5","c4d5","f6d5","e2e3","b8c6","f1d3","c5d4","e3d4","f8e7","e1g1","e8g8","f1e1","d5f6"],"t":"White's isolated d-pawn gives open lines and active pieces; Black wants to blockade it and trade down."},{"n":"Closed Ruy Lopez","s":"w","m":["e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","f1e1","b7b5","a4b3","d7d6","c2c3","e8g8","h2h3","c6a5","b3c2","c7c5","d2d4","d8c7"],"t":"Locked centre: slow manoeuvring, knights looking for good outposts, and pawn breaks on the wings."},{"n":"Sicilian attack","s":"w","m":["e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6","c1e3","e7e5","d4b3","c8e6","f2f3","f8e7","d1d2","e8g8","e1c1","b8d7"],"t":"Kings on opposite sides: whoever opens lines against the other king first usually wins the race."},{"n":"King's Indian centre","s":"b","m":["d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6","g1f3","e8g8","f1e2","e7e5","e1g1","b8c6","d4d5","c6e7","f3e1","f6d7","e1d3"],"t":"Closed centre: Black's chances are on the kingside, White's on the queenside."},{"n":"Carlsbad structure","s":"b","m":["d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c4d5","e6d5","c1g5","f8e7","e2e3","e8g8","f1d3","b8d7","g1f3","f8e8","e1g1","c7c6","d1c2"],"t":"Carlsbad pawns: White often pushes the queenside pawns, Black looks for play in the centre and on the kingside."},{"n":"French space","s":"b","m":["e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7","f2f4","c7c5","g1f3","b8c6","c1e3","c5d4","f3d4","f8c5","d1d2"],"t":"White has space; Black attacks the pawn chain with pawn breaks and pressure on d4."}],"eg":[{"n":"Queen vs king","s":"w","f":"8/8/8/4k3/8/8/8/4K2Q w - - 0 1","g":"win","lim":18,"t":"Box the king in with the queen, then bring your king."},{"n":"Rook vs king","s":"w","f":"8/8/8/4k3/8/8/8/R3K3 w - - 0 1","g":"win","lim":30,"t":"Cut the king off with the rook and use your king for opposition."},{"n":"King and pawn","s":"w","f":"4k3/8/4K3/4P3/8/8/8/8 w - - 0 1","g":"win","lim":22,"t":"Your king in front of the pawn wins. Don't stalemate."},{"n":"Lucena position","s":"w","f":"1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1","g":"win","lim":30,"t":"Build a bridge with your rook to shield the king."},{"n":"Hold the draw","s":"b","f":"8/8/8/8/4k3/8/4P3/4K3 b - - 0 1","g":"draw","lim":25,"t":"Stay in front of the pawn and take the opposition."},{"n":"Two rooks","s":"w","f":"8/8/8/4k3/8/8/8/R3K2R w - - 0 1","g":"win","lim":16,"t":"Roll the king to the edge with the two rooks."},{"n":"Pawn race","s":"w","f":"8/8/8/8/8/k7/6P1/6K1 w - - 0 1","g":"win","lim":25,"t":"Count the squares: the king can't catch the pawn."},{"n":"Philidor defence","s":"b","f":"4k3/8/r7/4PK2/8/8/8/1R6 b - - 0 1","g":"draw","lim":25,"t":"Keep your rook on the sixth rank until the pawn advances."}]};
+for (const d of CO_DRILLS.eg) d.gen = { "Queen vs king": "Q", "Rook vs king": "R", "Two rooks": "RR" }[d.n] || "";
 const CO_CAT = { op: "Openings", mg: "Middlegames", eg: "Endgames" };
-const CO = { cat: "op", drill: null, start: START, moves: [], base: 0, side: "w", state: "pick", log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", tok: 0 };
+const CO = { cat: "op", drill: null, start: START, moves: [], base: 0, side: "w", state: "pick", log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", tok: 0, hints: 0, takebacks: 0, canTake: false };
 let coStats = {}; try { coStats = JSON.parse(localStorage.getItem("cc.coach") || "{}"); } catch (e) {}
-const coSt = c => coStats[c] || (coStats[c] = { lvl: 1, pass: 0, tries: 0, done: {} });
+const coSt = c => coStats[c] || (coStats[c] = { lvl: 1, pass: 0, tries: 0, streak: 0, done: {} });
 function coSave() { try { localStorage.setItem("cc.coach", JSON.stringify(coStats)); } catch (e) {} if (S.player && Store.mode === "cloud") Store.patchPlayer({ coach: coStats }).catch(() => {}); }
 function coRating() { const rs = (S.player && S.player.ratings) || {}; let best = null; for (const c of CATS) if (rs[c] && (!best || (rs[c].n || 0) > (rs[best].n || 0))) best = c; return best && rs[best].n ? rs[best].r : Math.round(pzRating().r || 1200); }
 function coTurn() { R.loadGame(CO.start, CO.moves); return R.side() ? "b" : "w"; }
@@ -1189,55 +1190,99 @@ function coRules(cat) {
   if (cat === "mg") return { lvl, tol, n: 8 + lvl, avg: Math.max(2, +(tol * 0.4).toFixed(1)), blunder: tol * 2 };
   const d = CO.drill; return { lvl, tol, lim: d ? (d.g === "win" ? Math.max(Math.round(d.lim * 0.6), d.lim - (lvl - 1) * 2) : d.lim + (lvl - 1) * 2) : 0 };
 }
-function coOppElo() { const l = coSt(CO.cat).lvl; return CO.cat === "eg" ? 3300 : Math.min(3300, 900 + l * 220); }
+function coOppElo() { if (CO.cat === "eg") return 3300; const l = coSt(CO.cat).lvl; return Math.max(800, Math.min(3300, Math.round((coRating() - 250 + l * 90) / 10) * 10)); }
 function coScore(r, ply) { if (r.status === "checkmate") return ply % 2 ? 10000 : -10000; if (r.status) return 0; return r.mate ? (r.mate > 0 ? 10000 : -10000) : r.cp; }
 const coPov = cp => CO.side === "w" ? cp : -cp;
-async function coEval() { const tok = CO.tok; const r = await Eng.call({ cmd: "eval", fen: CO.start, moves: CO.moves.slice(), time: 400 }).catch(() => null); if (tok !== CO.tok || !r) return null; return Object.assign(r, { sc: coScore(r, CO.moves.length) }); }
+const coEvalTxt = cp => Math.abs(cp) >= 9000 ? (cp > 0 ? "mate for you" : "mate against you") : (cp > 0 ? "+" : "") + (cp / 100).toFixed(1);
+async function coEval(time) { const tok = CO.tok; const r = await Eng.call({ cmd: "eval", fen: CO.start, moves: CO.moves.slice(), time: time || 450 }).catch(() => null); if (tok !== CO.tok || !r) return null; return Object.assign(r, { sc: coScore(r, CO.moves.length) }); }
 function coPush(u) {
   R.loadGame(CO.start, CO.moves); const m = R.parseUci(u); if (!m) return false;
   BS.anim = BS.noAnim ? null : { from: R.mFrom(m), to: R.mTo(m) }; BS.noAnim = false;
   const cap = !!R.pieceAt(R.mTo(m)); R.makeMove(m); const chk = R.inCheck(); CO.moves.push(u); BS.arrows = []; BS.sel = -1;
   sfx(chk ? "check" : cap ? "cap" : "move"); renderBoard(); return true;
 }
-function coStart(cat, i) {
-  const list = CO_DRILLS[cat], d = list[i == null ? Math.floor(Math.random() * list.length) : i];
-  CO.tok++; Object.assign(CO, { cat, drill: d, side: d.s, start: d.f || START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", state: "wait" });
-  coSt(cat).tries++;
-  if (cat === "mg") CO.moves = d.m.slice();
-  CO.base = CO.moves.length; BS.userFlip = false; renderBars(); renderBoard();
-  if (cat === "op") { CO.msg = `Play the ${d.n} as ${d.s === "w" ? "White" : "Black"}. I'll play the other side.`; coNext(); }
-  else if (cat === "mg") {
-    CO.msg = "Setting up the position…"; CO.state = "wait"; renderCoachPanel();
-    (async () => {
-      const tok = CO.tok, k = 2 * (3 + Math.floor(Math.random() * 5));
-      for (let i = 0; i < k; i++) {
-        const r = await Eng.call({ cmd: "move", fen: START, moves: CO.moves.slice(), elo: 1900 + Math.floor(Math.random() * 900), style: "synapse", time: 150 }).catch(() => null);
-        if (tok !== CO.tok) return; if (!r || !r.best) break; R.loadGame(START, CO.moves); const m = R.parseUci(r.best); if (!m) break; R.makeMove(m); if (R.status()) break; CO.moves.push(r.best);
-      }
-      if (coTurn() !== CO.side) CO.moves.pop();
-      CO.base = CO.moves.length; BS.noAnim = true; renderBoard(); CO.msg = esc(d.t) + " New position every time."; coNext();
-    })();
+const coSans = (moves, from, list) => { const out = []; try { R.loadGame(CO.start, moves.slice(0, from)); for (const u of list) { const m = R.parseUci(u); if (!m) break; out.push(R.moveSan(m)); R.makeMove(m); } } catch (e) {} return out; };
+function coMaterial() {
+  R.loadGame(CO.start, CO.moves); const f = R.getFen().split(" ")[0], v = { p: 1, n: 3, b: 3, r: 5, q: 9 }; let w = 0, b = 0;
+  for (const ch of f) { const l = ch.toLowerCase(); if (v[l]) { if (ch === l) b += v[l]; else w += v[l]; } }
+  const d = CO.side === "w" ? w - b : b - w; return d === 0 ? "Material is level" : d > 0 ? `You're up ${d} point${d === 1 ? "" : "s"} of material` : `You're down ${-d} point${d === -1 ? "" : "s"} of material`;
+}
+async function coThreat() {
+  // what would they play if it were their move?
+  try { R.loadGame(CO.start, CO.moves); if (R.inCheck()) return null; const p = R.getFen().split(" "); p[1] = p[1] === "w" ? "b" : "w"; p[3] = "-"; const fen = p.join(" ");
+    R.setFen(fen); if (R.status()) return null; const tok = CO.tok;
+    const r = await Eng.call({ cmd: "eval", fen, moves: [], time: 250 }).catch(() => null); if (!r || !r.best || tok !== CO.tok) return null;
+    const sc = r.mate ? (r.mate > 0 ? 10000 : -10000) : r.cp, gain = (CO.side === "w" ? -sc : sc) - coPov(CO.prev.sc);
+    if (gain < 150) return null; R.setFen(fen); const m = R.parseUci(r.best); return m ? { u: r.best, san: R.moveSan(m) } : null;
+  } catch (e) { return null; }
+}
+async function coNotes() {
+  if (!CO.prev || CO.cat === "op") { CO.note = ""; return; }
+  const p = coPov(CO.prev.sc), th = await coThreat();
+  if (CO.state === "pass" || CO.state === "fail") return;
+  const plan = CO.prev.pv && CO.prev.pv.length > 2 ? coSans(CO.moves, CO.moves.length, CO.prev.pv.slice(0, 5)).filter((_, i) => i % 2 === 0) : [];
+  CO.threat = th; CO.note = `${coMaterial()}. Eval ${coEvalTxt(p)}.${th ? ` Watch out: they're threatening <strong>${esc(th.san)}</strong>.` : ""}${CO.hints && plan.length > 1 ? ` Plan: ${esc(plan.join(", then "))}.` : ""}`; renderCoachPanel();
+}
+function coRandEnd(gen) {
+  const sq = () => "abcdefgh"[Math.random() * 8 | 0] + (1 + (Math.random() * 8 | 0));
+  for (let t = 0; t < 400; t++) {
+    const used = new Set(), place = {}; const pick = () => { let s; do s = sq(); while (used.has(s)); used.add(s); return s; };
+    const wk = pick(), bk = pick(); const dx = Math.abs(wk.charCodeAt(0) - bk.charCodeAt(0)), dy = Math.abs(+wk[1] - +bk[1]); if (dx < 2 && dy < 2) continue;
+    if (Math.min(bk.charCodeAt(0) - 97, 104 - bk.charCodeAt(0), +bk[1] - 1, 8 - +bk[1]) < 2) continue; // start the lone king near the middle
+    place[wk] = "K"; place[bk] = "k"; for (const p of gen) place[pick()] = p;
+    let rows = []; for (let r = 8; r >= 1; r--) { let row = "", e = 0; for (const f of "abcdefgh") { const pc = place[f + r]; if (pc) { if (e) row += e; e = 0; row += pc; } else e++; } if (e) row += e; rows.push(row); }
+    const fen = rows.join("/") + " w - - 0 1";
+    try { R.setFen(fen.replace(" w ", " b ")); if (R.inCheck()) continue; R.setFen(fen); if (R.status()) continue; return fen; } catch (e) {}
   }
-  else { CO.msg = esc(d.t) + (d.g === "win" ? " Win it." : " Hold the draw."); coNext(); }
+  return null;
+}
+async function coLeadIn(d, tok) {
+  // play the structure on until it's a real middlegame, keep the most balanced try
+  let best = null;
+  for (let att = 0; att < 3; att++) {
+    const mv = d.m.slice(), k = 2 * (3 + Math.floor(Math.random() * 5));
+    for (let i = 0; i < k; i++) {
+      const r = await Eng.call({ cmd: "move", fen: START, moves: mv.slice(), elo: 2500 + Math.floor(Math.random() * 800), style: "synapse", time: 200 }).catch(() => null);
+      if (tok !== CO.tok) return null; if (!r || !r.best) break; R.loadGame(START, mv); const m = R.parseUci(r.best); if (!m) break; R.makeMove(m); if (R.status()) break; mv.push(r.best);
+    }
+    R.loadGame(START, mv); if ((R.side() ? "b" : "w") !== d.s) mv.pop();
+    const e = await Eng.call({ cmd: "eval", fen: START, moves: mv.slice(), time: 300 }).catch(() => null); if (tok !== CO.tok) return null;
+    const sc = e ? Math.abs(e.mate ? 10000 : e.cp) : 9999; if (!best || sc < best.sc) best = { mv, sc };
+    if (sc <= 90) break;
+  }
+  return best && best.mv;
+}
+function coReset(cat, d) { CO.tok++; Object.assign(CO, { cat, drill: d, side: d ? d.s : "w", start: START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", threat: null, hints: 0, takebacks: 0, canTake: false, why: "", lvlMsg: "", state: d ? "wait" : "pick" }); }
+async function coStart(cat, i) {
+  const list = CO_DRILLS[cat], d = list[i == null ? Math.floor(Math.random() * list.length) : i];
+  coReset(cat, d); coSt(cat).tries++; const tok = CO.tok;
+  if (cat === "eg") CO.start = d.gen ? coRandEnd(d.gen) || d.f : d.f;
+  BS.userFlip = false; renderBars(); renderBoard();
+  if (cat === "op") { CO.msg = `Play the ${esc(d.n)} as ${d.s === "w" ? "White" : "Black"}. I'll play the other side.`; return coNext(); }
+  if (cat === "eg") { CO.msg = esc(d.t) + (d.g === "win" ? " Win it." : " Hold the draw.") + (d.gen ? " Pieces start somewhere new each time." : ""); return coNext(); }
+  CO.msg = "Setting up the position…"; renderCoachPanel();
+  const mv = await coLeadIn(d, tok); if (!mv || tok !== CO.tok) return;
+  CO.moves = mv; CO.base = mv.length; BS.noAnim = true; renderBoard();
+  CO.msg = `<strong>${esc(d.n)}</strong>. ${esc(d.t)}`; coNext();
 }
 async function coNext() {
   const tok = CO.tok; renderCoachPanel();
   if (CO.cat === "op") {
     const i = CO.moves.length;
-    if (i >= CO.drill.m.length) return coFinish(true);
+    if (i >= CO.drill.m.length) return coFinish(true, "You played the whole line.");
     if (coTurn() !== CO.side) { CO.state = "wait"; renderCoachPanel(); setTimeout(() => { if (tok !== CO.tok) return; coPush(CO.drill.m[i]); coNext(); }, 450); return; }
-    CO.state = "wait"; const r = await coEval(); if (!r) return; CO.prev = r; CO.state = "play"; renderCoachPanel(); return;
+    CO.state = "wait"; const r = await coEval(250); if (!r) return; CO.prev = r; CO.state = "play"; renderCoachPanel(); return;
   }
   R.loadGame(CO.start, CO.moves); const st = R.status();
   if (st) return coGameOver(st);
   if (coTurn() !== CO.side) {
     CO.state = "wait"; renderCoachPanel();
     const r = await Eng.call({ cmd: "move", fen: CO.start, moves: CO.moves.slice(), elo: coOppElo(), style: "synapse", time: CO.cat === "eg" ? 700 : 500 }).catch(() => null);
-    if (tok !== CO.tok || !r || !r.best) return; coPush(r.best); return coNext();
+    if (tok !== CO.tok || !r || !r.best) return; await new Promise(res => setTimeout(res, 250)); if (tok !== CO.tok) return; coPush(r.best); return coNext();
   }
   CO.state = "wait"; const r = await coEval(); if (!r) return; CO.prev = r;
   if (coCheckEnd()) return;
-  CO.state = "play"; renderCoachPanel();
+  CO.state = "play"; renderCoachPanel(); coNotes();
 }
 function coVerdict(loss, best, u) {
   const t = coRules(CO.cat).tol;
@@ -1251,41 +1296,50 @@ function coVerdict(loss, best, u) {
 async function coachMove(u) {
   if (CO.state !== "play") return renderBoard();
   R.loadGame(CO.start, CO.moves); const m = R.parseUci(u); if (!m) return renderBoard();
-  const before = CO.prev, ply = CO.moves.length, best = before && before.best, bestSan = best ? uciToSan({ start: CO.start, moves: CO.moves }, ply, best) : "";
-  const san = uciToSan({ start: CO.start, moves: CO.moves }, ply, u);
+  const before = CO.prev, ply = CO.moves.length, best = before && before.best;
+  const [san] = coSans(CO.moves, ply, [u]), [bestSan] = best ? coSans(CO.moves, ply, [best]) : [""];
   if (CO.cat === "op") {
     const book = CO.drill.m[ply];
-    if (u === book) { coPush(u); CO.uMoves++; CO.log.push({ san, k: "book", note: "Book move." }); CO.msg = `<strong>${esc(san)}</strong> is the book move.`; return coNext(); }
-    CO.state = "wait"; coPush(u); const after = await coEval(); if (!after) return;
-    const loss = Math.max(0, winPct(coPov(before.sc)) - winPct(coPov(after.sc))), rl = coRules("op"), bookSan = uciToSan({ start: CO.start, moves: CO.moves }, ply, book);
+    if (u === book) { coPush(u); CO.uMoves++; CO.log.push({ san, k: "book" }); CO.msg = `<strong>${esc(san)}</strong> is the book move.`; return coNext(); }
+    CO.state = "wait"; coPush(u); const after = await coEval(300); if (!after) return;
+    const loss = Math.max(0, winPct(coPov(before.sc)) - winPct(coPov(after.sc))), rl = coRules("op"), [bookSan] = coSans(CO.moves, ply, [book]);
     CO.moves.pop(); renderBoard();
-    if (loss <= rl.tol / 2) { CO.slips++; CO.log.push({ san, k: "good", note: "Playable, not book." }); CO.msg = `<strong>${esc(san)}</strong> is playable, but the ${esc(CO.drill.n)} goes <strong>${esc(bookSan)}</strong>. Try it.`; }
-    else { CO.errors++; CO.log.push({ san, k: loss > rl.tol ? "mistake" : "inaccuracy", note: "Off the line." }); CO.msg = `<strong>${esc(san)}</strong> drops ${loss.toFixed(0)}% win chance. The line is <strong>${esc(bookSan)}</strong>.`; coArrow(book); }
-    if (CO.slips > rl.slips || CO.errors > rl.errors) return coFinish(false);
+    if (loss <= rl.tol / 2) { CO.slips++; CO.log.push({ san, k: "good" }); CO.msg = `<strong>${esc(san)}</strong> is playable, but the ${esc(CO.drill.n)} goes <strong>${esc(bookSan)}</strong>. Try that.`; }
+    else { CO.errors++; CO.log.push({ san, k: loss > rl.tol ? "mistake" : "inaccuracy" }); CO.msg = `<strong>${esc(san)}</strong> gives away ${loss.toFixed(0)}% of your winning chances. The line is <strong>${esc(bookSan)}</strong>.`; coArrow(book); }
+    if (CO.slips > rl.slips || CO.errors > rl.errors) return coFinish(false, "Too many moves off the line.");
     CO.state = "play"; renderCoachPanel(); return;
   }
-  CO.state = "wait"; coPush(u); CO.uMoves++;
+  CO.state = "wait"; CO.note = ""; coPush(u); CO.uMoves++;
   const after = await coEval(); if (!after) return;
   const loss = Math.max(0, winPct(coPov(before.sc)) - winPct(coPov(after.sc))), [v, k] = coVerdict(loss, best, u);
-  CO.losses.push(loss); CO.log.push({ san, k, note: v });
-  CO.msg = `<strong>${esc(san)}</strong> ${v}${k === "best" || k === "excellent" ? "" : bestSan ? ` Better was <strong>${esc(bestSan)}</strong>.` : ""}`;
+  const pv = best && before.pv && before.pv.length ? coSans(CO.moves, ply, before.pv.slice(0, 3)) : [];
+  CO.losses.push(loss); CO.log.push({ san, k, loss, best: bestSan, ply });
+  CO.msg = `<strong>${esc(san)}</strong> ${v}${k === "best" || k === "excellent" ? "" : bestSan ? ` Better was <strong>${esc(bestSan)}</strong>${pv.length > 1 ? `, with the idea ${esc(pv.join(" "))}` : ""}.` : ""}`;
+  CO.canTake = (k === "mistake" || k === "blunder") && CO.takebacks < 1 + Math.floor((10 - coSt(CO.cat).lvl) / 4);
   if (k === "mistake" || k === "blunder") coArrowAt(ply, best);
   const rl = coRules(CO.cat);
   if (CO.cat === "mg") {
-    if (loss > rl.blunder) return coFinish(false, "One move gave away too much.");
-    if (CO.uMoves >= rl.n) { const avg = CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length; return coFinish(avg <= rl.avg, avg <= rl.avg ? "" : `Average loss ${avg.toFixed(1)}% was over the ${rl.avg}% limit.`); }
+    if (loss > rl.blunder && !CO.canTake) return coFinish(false, "One move gave away too much.");
+    if (CO.uMoves >= rl.n && loss <= rl.blunder) { const avg = CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length; return coFinish(avg <= rl.avg, avg <= rl.avg ? `Average loss ${avg.toFixed(1)}%.` : `Average loss ${avg.toFixed(1)}% was over the ${rl.avg}% limit.`); }
   }
   coNext();
 }
+function coTakeBack() {
+  if (!CO.canTake) return; CO.tok++; const last = CO.log[CO.log.length - 1]; if (!last || last.ply == null) return;
+  CO.moves = CO.moves.slice(0, last.ply); CO.log.pop(); CO.losses.pop(); CO.uMoves--; CO.takebacks++; CO.canTake = false;
+  CO.losses.push(coRules(CO.cat).tol / 3); CO.log.push({ san: "↶", k: "inaccuracy" });
+  CO.msg = `Taken back. Find something better${last.best ? ` than ${esc(last.san)}` : ""}.`; CO.state = "wait"; BS.noAnim = true; renderBoard(); coNext();
+}
 function coArrow(u) { const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = [{ from: sq(u.slice(0, 2)), to: sq(u.slice(2, 4)) }]; drawArrows(); }
-function coArrowAt(ply, u) { if (!u) return; setTimeout(() => { if (CO.moves.length === ply + 1 && CO.state !== "pick") { coArrow(u); } }, 50); }
+function coArrowAt(ply, u) { if (!u) return; setTimeout(() => { if (CO.moves.length === ply + 1 && CO.state !== "pick") coArrow(u); }, 50); }
 function coCheckEnd() {
   if (CO.cat !== "eg") return false; const d = CO.drill, rl = coRules("eg"), p = coPov(CO.prev.sc);
   if (d.g === "win") {
     if (p >= 9000) return false;
     if (CO.uMoves > 0 && p < 150) { coFinish(false, "The win slipped away."); return true; }
-    if (CO.uMoves >= rl.lim) { coFinish(false, `Not mated within ${rl.lim} moves.`); return true; }
-    if (CO.moves.some((u, k) => u.length === 5 && (k % 2 === 0) === ((CO.start.split(" ")[1] === "w") === (CO.side === "w"))) && p >= 800) { coFinish(true, "You promoted and the win is clear."); return true; }
+    if (CO.uMoves >= rl.lim) { coFinish(false, `No mate within ${rl.lim} moves.`); return true; }
+    const userFirst = (CO.start.split(" ")[1] === "w") === (CO.side === "w");
+    if (CO.moves.some((u, k) => u.length === 5 && (k % 2 === 0) === userFirst) && p >= 800) { coFinish(true, "You promoted and the win is clear."); return true; }
   } else {
     if (p < -500) { coFinish(false, "That position is now lost."); return true; }
     if (CO.uMoves >= rl.lim) { coFinish(true, `You held for ${rl.lim} moves.`); return true; }
@@ -1298,47 +1352,68 @@ function coGameOver(st) {
   return coFinish(CO.cat === "eg" && d.g === "draw", "The game is drawn.");
 }
 function coFinish(ok, why) {
-  CO.tok++; CO.state = ok ? "pass" : "fail"; sfx(ok ? "end" : "low");
+  CO.tok++; CO.state = ok ? "pass" : "fail"; CO.canTake = false; sfx(ok ? "end" : "low");
   const s = coSt(CO.cat), old = s.lvl;
-  if (ok) { s.pass++; s.done[CO.drill.n] = (s.done[CO.drill.n] || 0) + 1; s.lvl = Math.min(10, s.lvl + 1); } else s.lvl = Math.max(1, s.lvl - (s.lvl > 1 && CO.uMoves < 2 ? 0 : 1));
-  CO.why = why || ""; CO.lvlMsg = s.lvl > old ? `Level up: ${s.lvl}.` : s.lvl < old ? `Level down to ${s.lvl}.` : `Still level ${s.lvl}.`;
+  if (ok) { s.pass++; s.streak = (s.streak || 0) + 1; s.done[CO.drill.n] = (s.done[CO.drill.n] || 0) + 1; s.lvl = Math.min(10, s.lvl + (s.streak >= 3 && s.lvl < 9 ? 2 : 1)); if (s.lvl - old > 1) s.streak = 0; }
+  else { s.streak = 0; s.lvl = Math.max(1, s.lvl - (CO.uMoves < 2 ? 0 : 1)); }
+  CO.why = why || ""; CO.lvlMsg = s.lvl > old ? `Level ${s.lvl} now${s.lvl - old > 1 ? " (three in a row, skipped one)" : ""}.` : s.lvl < old ? `Back to level ${s.lvl}.` : `Still level ${s.lvl}.`;
   coSave(); renderCoachPanel(); renderBars();
+}
+function coSummary() {
+  if (CO.cat === "op" || !CO.losses.length) return "";
+  const cnt = {}; for (const l of CO.log) cnt[l.k] = (cnt[l.k] || 0) + 1;
+  const avg = CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length, acc = Math.max(0, Math.min(100, 103.17 * Math.exp(-0.0435 * avg * 2) - 3.17));
+  const worst = CO.log.filter(l => l.loss != null).sort((a, b) => b.loss - a.loss)[0];
+  return `<div class="cosum"><div><b>${acc.toFixed(0)}%</b><span>Accuracy</span></div><div><b>${(cnt.best || 0) + (cnt.excellent || 0)}</b><span>Top moves</span></div><div><b>${(cnt.mistake || 0) + (cnt.blunder || 0)}</b><span>Mistakes</span></div></div>${worst && worst.loss > 3 ? `<p class="muted">Biggest slip: ${esc(worst.san)}${worst.best ? ` (better was ${esc(worst.best)})` : ""}.</p>` : ""}`;
 }
 function coRulesHtml() {
   const rl = coRules(CO.cat), d = CO.drill;
   if (CO.cat === "op") return `Stay on the book line. Allowed: ${rl.slips} playable side-step${rl.slips === 1 ? "" : "s"}, ${rl.errors} real error${rl.errors === 1 ? "" : "s"}.<div class="cobar"><i style="width:${d ? Math.round(100 * CO.moves.length / d.m.length) : 0}%"></i></div><small>${d ? CO.moves.length + " / " + d.m.length + " moves" : ""} · side-steps ${CO.slips}/${rl.slips} · errors ${CO.errors}/${rl.errors}</small>`;
-  if (CO.cat === "mg") { const avg = CO.losses.length ? CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length : 0; return `Play ${rl.n} moves against a ${coOppElo()} opponent. Keep the average loss under ${rl.avg}% and no single move over ${rl.blunder}%.<div class="cobar${avg > rl.avg ? " bad" : ""}"><i style="width:${Math.min(100, Math.round(100 * avg / Math.max(rl.avg, 0.1)))}%"></i></div><small>Move ${CO.uMoves}/${rl.n} · average loss ${avg.toFixed(1)}% of ${rl.avg}%</small>`; }
-  return d ? `${d.g === "win" ? `Checkmate within ${rl.lim} moves` : `Survive ${rl.lim} moves`} against full-strength Synapse.<div class="cobar"><i style="width:${Math.min(100, Math.round(100 * CO.uMoves / rl.lim))}%"></i></div><small>Move ${CO.uMoves}/${rl.lim}${CO.prev ? " · eval " + (coPov(CO.prev.sc) > 0 ? "+" : "") + (Math.abs(coPov(CO.prev.sc)) >= 9000 ? "mate" : (coPov(CO.prev.sc) / 100).toFixed(1)) : ""}</small>` : "";
+  if (CO.cat === "mg") { const avg = CO.losses.length ? CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length : 0; return `Play ${rl.n} moves against a ${coOppElo()} opponent. Keep the average loss under ${rl.avg}% and no single move over ${rl.blunder}%.<div class="cobar${avg > rl.avg ? " bad" : ""}"><i style="width:${Math.min(100, Math.round(100 * CO.uMoves / rl.n))}%"></i></div><small>Move ${CO.uMoves}/${rl.n} · average loss ${avg.toFixed(1)}% of ${rl.avg}%</small>`; }
+  return d ? `${d.g === "win" ? `Checkmate within ${rl.lim} moves` : `Survive ${rl.lim} moves`} against full-strength Synapse.<div class="cobar"><i style="width:${Math.min(100, Math.round(100 * CO.uMoves / rl.lim))}%"></i></div><small>Move ${CO.uMoves}/${rl.lim}</small>` : "";
+}
+function coHint() {
+  if (CO.state !== "play") return; const u = CO.cat === "op" ? CO.drill.m[CO.moves.length] : CO.prev && CO.prev.best; if (!u) return;
+  CO.hints++; const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49);
+  if (CO.hints % 2) { BS.sel = sq(u.slice(0, 2)); BS.arrows = []; renderBoard(); CO.msg = "This piece wants to move."; }
+  else { coArrow(u); CO.msg = "Here's the move."; }
+  if (CO.cat !== "op") CO.losses.push(CO.hints % 2 ? coRules(CO.cat).tol / 4 : coRules(CO.cat).tol / 3); else if (!(CO.hints % 2)) CO.slips++;
+  renderCoachPanel();
 }
 function renderCoachPanel() {
   if (S.route !== "coach") return; const side = $("#side");
-  const tabs = `<div class="cotabs">${Object.keys(CO_CAT).map(c => `<button class="btn${c === CO.cat ? " on" : ""}" data-cc="${c}">${CO_CAT[c]}<small>Lv ${coSt(c).lvl}</small></button>`).join("")}</div>`;
+  const tabs = `<div class="cotabs">${Object.keys(CO_CAT).map(c => `<button class="btn${c === CO.cat ? " on" : ""}" data-cc="${c}">${CO_CAT[c]}<small>Level ${coSt(c).lvl}</small></button>`).join("")}</div>`;
   let body;
   if (CO.state === "pick" || !CO.drill) {
-    const s = coSt(CO.cat);
-    body = `<p class="muted">Level ${s.lvl} · ${s.pass} passed of ${s.tries} tries. Passing raises the level and tightens the rules; failing eases them.</p>
-      <div class="colist">${CO_DRILLS[CO.cat].map((d, i) => `<button class="bot" data-ci="${i}"><div><b>${esc(d.n)}</b><small>${d.s === "w" ? "White" : "Black"}${CO.cat === "eg" ? (d.g === "win" ? " · win" : " · draw") : ""}${s.done[d.n] ? " · passed " + s.done[d.n] + "×" : ""}</small></div></button>`).join("")}</div>
+    const s = coSt(CO.cat), rl = coRules(CO.cat);
+    const lvlBar = `<div class="cobar"><i style="width:${s.lvl * 10}%"></i></div><small>${s.pass} passed of ${s.tries} tries${s.streak ? ` · streak ${s.streak}` : ""}. Passing moves you up and tightens the rules; failing eases them. Your rating (${Math.round(coRating())}) sets the starting bar.</small>`;
+    const groups = CO.cat === "op" ? [["As White", "w"], ["As Black", "b"]] : CO.cat === "eg" ? [["Win it", "win"], ["Hold the draw", "draw"]] : [["As White", "w"], ["As Black", "b"]];
+    body = `<div class="corules">Level ${s.lvl} of 10${lvlBar}</div>
+      ${groups.map(([g, key]) => `<div class="lab">${g}</div><div class="colist">${CO_DRILLS[CO.cat].map((d, i) => (CO.cat === "eg" ? d.g : d.s) === key ? `<button class="bot" data-ci="${i}"><div><b>${esc(d.n)}</b><small>${s.done[d.n] ? "Passed " + s.done[d.n] + "×" : "Not passed yet"}</small></div></button>` : "").join("")}</div>`).join("")}
       <div class="btns"><button class="btn primary" id="coRand">Random drill</button></div>`;
   } else {
     const done = CO.state === "pass" || CO.state === "fail";
     body = `<div class="lab">${esc(CO.drill.n)} · Level ${coSt(CO.cat).lvl}</div>
       <div class="status pzmsg">${done ? `<b style="color:var(${CO.state === "pass" ? "--win" : "--loss"})">${CO.state === "pass" ? "Passed" : "Not passed"}</b>${esc(CO.why || "")} ${esc(CO.lvlMsg || "")}<br>` : ""}${CO.msg}${CO.state === "wait" && !done ? ' <span class="muted">…</span>' : ""}</div>
+      ${!done && CO.note ? `<p class="conote">${CO.note}</p>` : ""}
+      ${done ? coSummary() : ""}
       <div class="corules">${coRulesHtml()}</div>
-      <div class="colog">${CO.log.slice(-8).map(l => `<span class="mk ${l.k}">${esc(l.san)}</span>`).join(" ")}</div>
-      <div class="btns">${done ? `<button class="btn primary" id="coAgain">Try again</button><button class="btn" id="coNew">Next drill</button><button class="btn" id="coAn">Analyse</button>` : `<button class="btn" id="coHint">Hint</button><button class="btn" id="coQuit">Give up</button>`}<button class="btn" id="coBack">All drills</button><button class="btn" id="coFl">Flip</button></div>`;
+      <div class="colog">${CO.log.map(l => `<span class="mk ${l.k}">${esc(l.san)}</span>`).join(" ")}</div>
+      <div class="btns">${done ? `<button class="btn primary" id="coAgain">Try again</button><button class="btn" id="coNew">Next drill</button><button class="btn" id="coAn">Analyse</button>` : `${CO.canTake ? '<button class="btn primary" id="coTake">Take back</button>' : ""}<button class="btn" id="coHint">Hint</button><button class="btn" id="coQuit">Give up</button>`}<button class="btn" id="coBack">All drills</button><button class="btn" id="coFl">Flip</button></div>`;
   }
-  side.innerHTML = `<div class="sh"><h2>Coach</h2><p>Practise openings, middlegames and endgames. The bar to pass moves with you.</p></div><div class="sb">${tabs}${body}</div>`;
-  side.querySelectorAll("[data-cc]").forEach(b => b.onclick = () => { CO.tok++; CO.cat = b.dataset.cc; CO.state = "pick"; CO.drill = null; CO.start = START; CO.moves = []; renderBoard(); renderBars(); renderCoachPanel(); });
+  side.innerHTML = `<div class="sh"><h2>Coach</h2><p>Openings, middlegames and endgames. The bar to pass moves with you.</p></div><div class="sb">${tabs}${body}</div>`;
+  side.querySelectorAll("[data-cc]").forEach(b => b.onclick = () => { coReset(b.dataset.cc, null); renderBoard(); renderBars(); renderCoachPanel(); });
   side.querySelectorAll("[data-ci]").forEach(b => b.onclick = () => coStart(CO.cat, +b.dataset.ci));
   const b = id => side.querySelector(id);
   if (b("#coRand")) b("#coRand").onclick = () => coStart(CO.cat);
   if (b("#coAgain")) b("#coAgain").onclick = () => coStart(CO.cat, CO_DRILLS[CO.cat].indexOf(CO.drill));
   if (b("#coNew")) b("#coNew").onclick = () => { const l = CO_DRILLS[CO.cat]; coStart(CO.cat, (l.indexOf(CO.drill) + 1) % l.length); };
   if (b("#coAn")) b("#coAn").onclick = () => { AN.start = CO.start; AN.moves = CO.moves.slice(); AN.ply = AN.moves.length; go("analysis"); };
-  if (b("#coHint")) b("#coHint").onclick = () => { const u = CO.cat === "op" ? CO.drill.m[CO.moves.length] : CO.prev && CO.prev.best; if (u && CO.state === "play") { coArrow(u); if (CO.cat !== "op") CO.losses.push(coRules(CO.cat).tol / 2); } };
+  if (b("#coHint")) b("#coHint").onclick = coHint;
+  if (b("#coTake")) b("#coTake").onclick = coTakeBack;
   if (b("#coQuit")) b("#coQuit").onclick = () => coFinish(false, "Gave up.");
-  if (b("#coBack")) b("#coBack").onclick = () => { CO.tok++; CO.state = "pick"; CO.drill = null; CO.start = START; CO.moves = []; renderBoard(); renderBars(); renderCoachPanel(); };
-  b("#coFl") && (b("#coFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); });
+  if (b("#coBack")) b("#coBack").onclick = () => { coReset(CO.cat, null); renderBoard(); renderBars(); renderCoachPanel(); };
+  if (b("#coFl")) b("#coFl").onclick = () => { BS.userFlip = !BS.userFlip; renderBoard(); };
 }
 function pzHint() {
   const c = PZ.cur; if (!c || PZ.state !== "solve") return; PZ.helped++;
