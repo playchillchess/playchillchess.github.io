@@ -130,7 +130,44 @@ self.onmessage = (ev) => {
         if (i < n) { const m = core.parseUci(d.moves[i]); sacs.push(m ? core.sacrifice(m) : 0); }
         postMessage({ id: d.id, type: "progress", done: i + 1, of: n + 1 });
       }
-      postMessage({ id: d.id, type: "done", evals, bests, sacs, mates });
+      // second look at every move that wasn't the engine's choice: longer search, and where it ranks
+      const played = [], ranks = [], gaps = [];
+      if (d.verify) for (let i = 0; i < n; i++) {
+        played.push(null); ranks.push(d.moves[i] === bests[i] ? 1 : 0); gaps.push(0);
+        if (!bests[i]) continue;
+        if (d.moves[i] === bests[i]) {
+          // "great": the only good move, everything else is much worse
+          core.loadGame(d.fen, d.moves.slice(0, i)); if (core.status() || core.legalMoves().length < 2) continue;
+          const s1 = core.side() ? -1 : 1, w1 = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, Math.min(1000, cp)))) - 1);
+          const r2 = core.think({ depth: 0, time: Math.round((d.verify || 400) * 0.8), clock: null, exclude: [bests[i]] }, null);
+          if (r2 && r2.best) gaps[i] = w1(s1 * evals[i]) - w1(s1 * whitePov(r2.score));
+          continue;
+        }
+        core.loadGame(d.fen, d.moves.slice(0, i)); if (core.status()) continue;
+        const sg = core.side() ? -1 : 1, swing = Math.abs(evals[i + 1] - evals[i]);
+        const wp = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, Math.min(1000, cp)))) - 1);
+        const firstLoss = wp(sg * evals[i]) - wp(sg * evals[i + 1]);
+        if (firstLoss > 25) { ranks[i] = 4; continue; }   // clearly bad either way
+        const complex = swing > 60 || core.inCheck() || core.legalMoves().length > 32 || Math.abs(evals[i]) < 250;
+        const t = Math.round((d.verify || 400) * (complex ? 2.2 : 1.3));
+        const rb = core.think({ depth: 0, time: t, clock: null, only: [bests[i]] }, null);
+        core.loadGame(d.fen, d.moves.slice(0, i));
+        const ru = core.think({ depth: 0, time: t, clock: null, only: [d.moves[i]] }, null);
+        if (rb && rb.best) evals[i] = whitePov(rb.score);
+        if (ru && ru.best) played[i] = whitePov(ru.score);
+        // rank: is it the 2nd or 3rd choice?
+        const loss2 = wp(sg * evals[i]) - wp(sg * (played[i] != null ? played[i] : evals[i + 1]));
+        if (loss2 > 4) { ranks[i] = 4; postMessage({ id: d.id, type: "progress", done: n + 1, of: n + 1, verify: i + 1, vof: n }); continue; }
+        const ex = [bests[i]];
+        for (let k = 2; k <= 3; k++) {
+          core.loadGame(d.fen, d.moves.slice(0, i));
+          const r = core.think({ depth: 0, time: Math.round(t * 0.6), clock: null, exclude: ex }, null);
+          if (!r || !r.best) break; if (r.best === d.moves[i]) { ranks[i] = k; break; } ex.push(r.best);
+        }
+        if (!ranks[i]) ranks[i] = 4;
+        postMessage({ id: d.id, type: "progress", done: n + 1, of: n + 1, verify: i + 1, vof: n });
+      }
+      postMessage({ id: d.id, type: "done", evals, bests, sacs, mates, played, ranks, gaps });
       return;
     }
     if (d.cmd === "puzzle") {

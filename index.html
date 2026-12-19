@@ -993,13 +993,13 @@ function liveAnalyze() {
   let k = -1; for (let i = 0; i <= g.moves.length; i++) if (LA.evals[i] == null) { k = i; break; }   // every ply gets checked, in order
   if (k < 0) return;
   LA.busy = true; const mv = g.moves.slice(0, k);
-  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 500 }).then(r => {
+  Eng.call({ cmd: "eval", fen: g.start, moves: mv, time: 900 }).then(r => {
     LA.busy = false; if (G !== g) return;
     LA.evals[k] = r.status ? (r.status === "checkmate" ? (k % 2 ? 10000 : -10000) : 0) : r.cp; LA.full[k] = r;
     for (let i = 0; i < g.moves.length; i++) if (!LA.cls[i] && LA.evals[i] != null && LA.evals[i + 1] != null) {
       const pov = i % 2 ? -1 : 1, drop = winPct(pov * LA.evals[i]) - winPct(pov * LA.evals[i + 1]);
       const mate = LA.full[i + 1] && LA.full[i + 1].status === "checkmate";
-      LA.cls[i] = mate ? "best" : drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : i < 8 && drop <= 5 ? "book" : LA.full[i] && LA.full[i].best === g.moves[i] ? "best" : drop <= 5 ? "excellent" : "good";
+      LA.cls[i] = mate ? "best" : drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : i < 8 && drop <= 5 ? "book" : LA.full[i] && LA.full[i].best === g.moves[i] ? "best" : drop <= 3 ? "excellent" : "good";
       LA.drops = LA.drops || []; LA.drops[i] = drop;
     }
     const n = g.moves.length; LA.eval = LA.full[n] || LA.eval; LA.at = g.moves.slice(); LA.n = n; LA.lastDrop = (LA.drops || [])[n - 1] || 0;
@@ -2379,7 +2379,7 @@ async function finishPlacementGame(g, rec, score, at) {
   if (!p) return;
   let perf = null, myMoves = 0, prof = null;
   try {
-    const review = await Eng.call({ cmd: "review", fen: g.start, moves: g.moves, timeMin: 180, timeMax: 260 });
+    const review = await Eng.call({ cmd: "review", fen: g.start, moves: g.moves, timeMin: 350, timeMax: 600, verify: 450 });
     const result = classify(rec, review), first = (g.start || START).trim().split(/\s+/)[1] === "b" ? "b" : "w";
     prof = placementPerf(review.evals, result.cls, g.me, first, Number(result.acc[g.me]) || 0);
     if (prof) { perf = prof.elo; myMoves = prof.n; }
@@ -2510,7 +2510,7 @@ async function checkActive() {
 }
 
 // review
-const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], excellent: ["!", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], miss: ["M", "#a78bfa", "Missed a winning opportunity"], blunder: ["??", "#d9463e", "Blunder"] };
+const CLS = { brilliant: ["!!", "#22b8c9", "Brilliant"], best: ["★", "#5fb85f", "Best"], great: ["!", "#5c8fd6", "Great"], excellent: ["👍", "#7bbf5e", "Excellent"], good: ["✓", "#94a66a", "Good"], book: ["B", "#a88865", "Book"], inaccuracy: ["?!", "#e6b43c", "Inaccuracy"], mistake: ["?", "#e58a3a", "Mistake"], miss: ["M", "#a78bfa", "Missed a winning opportunity"], blunder: ["??", "#d9463e", "Blunder"] };
 function clsBadge(c) { const x = CLS[c]; return x ? `<span class="cls" style="background:${x[1]}" title="${x[2]}">${x[0]}</span>` : ""; }
 const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-1000, Math.min(1000, cp)))) - 1);
 
@@ -2555,7 +2555,8 @@ function classify(rec, data) {
   for (let i = 0; i < rec.moves.length; i++) {
     const mover = i % 2 === 0 ? firstMover : firstMover === "w" ? "b" : "w";
     const sg = mover === "w" ? 1 : -1;
-    const before = winPct(sg * data.evals[i]), after = winPct(sg * data.evals[i + 1]);
+    const pl = data.played && data.played[i] != null ? data.played[i] : data.evals[i + 1];
+    const before = winPct(sg * data.evals[i]), after = winPct(sg * pl);
     const loss = Math.max(0, before - after);
     const epLoss = expectedPointsLoss(loss);
     const isBest = data.bests[i] === rec.moves[i];
@@ -2566,8 +2567,14 @@ function classify(rec, data) {
     let c;
     if (isBest && data.sacs[i] >= 200 && before < 85 && after > 40) c = "brilliant";
     else if (!isBest && epLoss >= 0.10 && before / 100 >= 0.65 && after / 100 <= 0.55) c = "miss";
+    else if (isBest && i >= 10 && data.gaps && data.gaps[i] >= 15 && before < 92 && after > 30) c = "great";
     else if (isBest) c = i < 10 ? "book" : "best";
-    else c = classifyExpectedPointsLoss(epLoss);
+    else {
+      c = classifyExpectedPointsLoss(epLoss);
+      // "excellent" is kept for the engine's 2nd choice (3rd only when it's practically as good)
+      const rk = data.ranks && data.ranks[i];
+      if (c === "excellent" && rk && !(rk === 2 || (rk === 3 && epLoss < 0.008))) c = "good";
+    }
     cls.push(c);
   }
 
@@ -2595,7 +2602,7 @@ function openReview(id, rec) {
 async function runReview() {
   const rv = RV; if (!rv || rv.running) return; rv.running = true; renderReviewPanel();
   try {
-    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 450, timeMax: 650 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.done / p.of * 100) + "%"; });
+    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 600, timeMax: 950, verify: 700 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.verify ? 60 + 40 * p.verify / p.vof : 60 * p.done / p.of) + "%"; });
     const c = classify(rv.rec, d);
     const newAccuracy = Math.round(c.acc[rv.rec.me] * 10) / 10;
     const hadStoredAccuracy = rv.rec.accuracy != null && Number.isFinite(Number(rv.rec.accuracy));
