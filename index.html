@@ -557,8 +557,8 @@ const DRAW_COL = { g: "rgba(21,120,27,.8)", r: "rgba(136,32,32,.8)", b: "rgba(0,
 function drawArrows() {
   const svg = $("#arrows"); if (!svg) return; let h = "";
   // your own marks: circles and arrows (knight moves bend like an L)
-  for (const a of BS.draw || []) {
-    const col = DRAW_COL[a.c] || DRAW_COL.g, [x1, y1] = sqXY(a.from), [x2, y2] = sqXY(a.to);
+  for (const a of (BS.draw || []).concat(BS.rprev && BS.rprev.from !== BS.rprev.to ? [Object.assign({ pv: 1 }, BS.rprev)] : [])) {
+    const col = (DRAW_COL[a.c] || DRAW_COL.g).replace(/[\d.]+\)$/, a.pv ? ".5)" : m => m), [x1, y1] = sqXY(a.from), [x2, y2] = sqXY(a.to);
     if (a.from === a.to) { h += `<circle cx="${x1}" cy="${y1}" r="44" fill="none" stroke="${col}" stroke-width="7"/>`; continue; }
     const df = Math.abs((a.from & 7) - (a.to & 7)), dr = Math.abs((a.from >> 4) - (a.to >> 4)), knight = df * dr === 2;
     let sx = x1, sy = y1; if (knight) { const midx = df === 2 ? x2 : x1, midy = df === 2 ? y1 : y2; const a0 = Math.atan2(midy - y1, midx - x1); h += `<line x1="${x1 + Math.cos(a0) * 30}" y1="${y1 + Math.sin(a0) * 30}" x2="${midx}" y2="${midy}" stroke="${col}" stroke-width="16" stroke-linecap="round"/>`; sx = midx; sy = midy; }
@@ -656,9 +656,11 @@ function renderViz() {
   el.querySelector(".vzx").onclick = () => { BS.draw = []; drawArrows(); };
 }
 function boardSqAt(x, y) { const t = document.elementFromPoint(x, y), s = t && t.closest && t.closest("#board .sq"); return s ? +s.dataset.sq : -1; }
-function drawColor(e) { const alt = e.altKey || e.ctrlKey || e.metaKey; return e.shiftKey && alt ? "y" : e.shiftKey ? "r" : alt ? "b" : "g"; }
+function drawColor(e) { const red = e.shiftKey || e.ctrlKey, blue = e.altKey || e.metaKey; return red && blue ? "y" : red ? "r" : blue ? "b" : "g"; }
+// nearest square to a point, even when the pointer has left the board
+function boardSqNear(x, y) { const b = $("#board").getBoundingClientRect(), s = b.width / 8; let c = Math.floor((x - b.left) / s), r = Math.floor((y - b.top) / s); c = Math.max(0, Math.min(7, c)); r = Math.max(0, Math.min(7, r)); const fl = flip(); return (fl ? r : 7 - r) * 16 + (fl ? 7 - c : c); }
 $("#board").addEventListener("pointerdown", e => {
-  if (e.button === 2) { const sq = boardSqAt(e.clientX, e.clientY); if (sq >= 0) BS.rdown = { sq, c: drawColor(e) }; return; }
+  if (e.button === 2) { const sq = boardSqAt(e.clientX, e.clientY); if (sq >= 0) { BS.rdown = { sq, c: drawColor(e) }; try { $("#board").setPointerCapture(e.pointerId); } catch (er) {} } return; }
   if (BS.draw && BS.draw.length) { BS.draw = []; drawArrows(); }
   const sqEl = e.target.closest(".sq"); if (!sqEl) return;
   const mode = canInteract(); if (!mode) return;
@@ -675,13 +677,14 @@ $("#board").addEventListener("pointerdown", e => {
   } else { const clr = mode === "pre" && BS.sel < 0 && G.premoves && G.premoves.length; BS.sel = -1; if (clr) clearPremoves(); else renderBoard(); }
 });
 $("#board").addEventListener("pointermove", e => {
+  if (BS.rdown && (e.buttons & 2)) { const to = boardSqNear(e.clientX, e.clientY); if (!BS.rprev || BS.rprev.to !== to) { BS.rprev = { from: BS.rdown.sq, to, c: BS.rdown.c }; drawArrows(); } return; }
   const d = BS.drag; if (!d) return; const size = parseFloat(d.el.style.width);
   if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) { d.moved = true; d.el.style.display = ""; if (d.src) d.src.style.opacity = ".25"; }
   d.el.style.left = (e.clientX - size / 2) + "px"; d.el.style.top = (e.clientY - size / 2) + "px";
 });
 $("#board").addEventListener("pointerup", e => {
   if (e.button === 2 && BS.rdown) {
-    const from = BS.rdown.sq, to = boardSqAt(e.clientX, e.clientY), c = BS.rdown.c; BS.rdown = null; if (to < 0) return;
+    const from = BS.rdown.sq, to = boardSqNear(e.clientX, e.clientY), c = BS.rdown.c; BS.rdown = null; BS.rprev = null;
     BS.draw = BS.draw || []; const i = BS.draw.findIndex(a => a.from === from && a.to === to);
     if (i >= 0) { const same = BS.draw[i].c === c; BS.draw.splice(i, 1); if (!same) BS.draw.push({ from, to, c }); } else BS.draw.push({ from, to, c });
     drawArrows(); return;
