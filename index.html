@@ -38,6 +38,11 @@ nav.main a{flex:none}
 @media(max-width:600px){nav.main a{padding:7px 9px;font-size:15px}nav.main{-webkit-overflow-scrolling:touch;mask-image:linear-gradient(90deg,#000 90%,transparent)}}
 nav.main a:hover{color:var(--ink);background:var(--panel2)}
 nav.main a.on{color:var(--ink);background:var(--panel2)}
+#viz{position:fixed;right:18px;bottom:18px;z-index:60;width:220px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px;animation:vzin .15s ease-out}
+@keyframes vzin{from{opacity:0;transform:translateY(8px)}}#viz .vzh{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px}
+#viz .vzx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px}#viz .vzb{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:6px;overflow:hidden}
+#viz .vzb .sq{position:relative}#viz .vzb svg{width:100%;height:100%;display:block}#viz .vzm{font-size:12px;margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-weight:600}#viz .vx{color:var(--muted);font-weight:400}
+@media(max-width:700px){#viz{width:160px;right:8px;bottom:8px}}
 .cotabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}.cotabs .btn{display:flex;flex-direction:column;align-items:center;padding:8px 4px}.cotabs .btn small{font-size:11px;color:var(--muted)}.cotabs .btn.on{outline:2px solid var(--acc)}
 .colist{display:grid;gap:6px;margin:10px 0}.colist .bot{text-align:left;width:100%;cursor:pointer}.colist small{display:block;color:var(--muted)}
 .corules{font-size:13px;margin:10px 0;color:var(--ink)}.corules small{color:var(--muted)}.cobar{height:8px;border-radius:4px;background:var(--panel2);margin:6px 0 4px;overflow:hidden}.cobar i{display:block;height:100%;background:var(--win);transition:width .3s}.cobar.bad i{background:var(--loss)}
@@ -515,6 +520,7 @@ function flip() { if (S.route === "coach") return CO.side === "b" ? !BS.userFlip
 function renderBoard() {
   if (!R) return;
   const c = loadCtx(), fl = flip(), el = $("#board");
+  const dk = S.route + ":" + (c.start || "") + ":" + c.moves.length; if (BS.drawKey !== dk) { BS.drawKey = dk; BS.draw = []; }
   let last = null; if (c.moves.length) { const u = c.moves[c.moves.length - 1]; last = [u.slice(0, 2), u.slice(2, 4)]; }
   const inChk = R.inCheck(), ksq = inChk ? R.kingSq() : -1;
   const lm = R.legalMoves(), targets = new Map();
@@ -547,8 +553,20 @@ function renderBoard() {
 }
 function c0len(g) { return g.moves.length; }
 function sqXY(sq) { const fl = flip(), f = sq & 7, r = sq >> 4; return [((fl ? 7 - f : f) + .5) * 100, ((fl ? r : 7 - r) + .5) * 100]; }
+const DRAW_COL = { g: "rgba(21,120,27,.8)", r: "rgba(136,32,32,.8)", b: "rgba(0,48,136,.8)", y: "rgba(230,143,0,.85)" };
 function drawArrows() {
   const svg = $("#arrows"); if (!svg) return; let h = "";
+  // your own marks: circles and arrows (knight moves bend like an L)
+  for (const a of BS.draw || []) {
+    const col = DRAW_COL[a.c] || DRAW_COL.g, [x1, y1] = sqXY(a.from), [x2, y2] = sqXY(a.to);
+    if (a.from === a.to) { h += `<circle cx="${x1}" cy="${y1}" r="44" fill="none" stroke="${col}" stroke-width="7"/>`; continue; }
+    const df = Math.abs((a.from & 7) - (a.to & 7)), dr = Math.abs((a.from >> 4) - (a.to >> 4)), knight = df * dr === 2;
+    let sx = x1, sy = y1; if (knight) { const midx = df === 2 ? x2 : x1, midy = df === 2 ? y1 : y2; const a0 = Math.atan2(midy - y1, midx - x1); h += `<line x1="${x1 + Math.cos(a0) * 30}" y1="${y1 + Math.sin(a0) * 30}" x2="${midx}" y2="${midy}" stroke="${col}" stroke-width="16" stroke-linecap="round"/>`; sx = midx; sy = midy; }
+    const ang = Math.atan2(y2 - sy, x2 - sx), st = knight ? 0 : 30, L = Math.hypot(x2 - sx, y2 - sy) - 30;
+    const bx = sx + Math.cos(ang) * st, by = sy + Math.sin(ang) * st, ex = sx + Math.cos(ang) * L, ey = sy + Math.sin(ang) * L;
+    h += `<line x1="${bx}" y1="${by}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="16" stroke-linecap="${knight ? "round" : "butt"}"/><polygon points="${x2 - Math.cos(ang) * 8},${y2 - Math.sin(ang) * 8} ${ex + Math.cos(ang + 1.75) * 24},${ey + Math.sin(ang + 1.75) * 24} ${ex + Math.cos(ang - 1.75) * 24},${ey + Math.sin(ang - 1.75) * 24}" fill="${col}"/>`;
+  }
+  renderViz();
   for (const a of BS.arrows) {
     const [x1, y1] = sqXY(a.from), [x2, y2] = sqXY(a.to), ang = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1) - 22;
     const ex = x1 + Math.cos(ang) * L, ey = y1 + Math.sin(ang) * L, col = a.col || "rgba(95,196,182,.85)";
@@ -618,8 +636,30 @@ function canInteract() {
 }
 function ownSide() { if (S.route === "coach") return CO.side; if (S.route === "puzzles" && PZ.cur) return PZ.cur.color; if (S.route === "analysis") { R.loadGame(AN.start, AN.moves.slice(0, AN.ply)); return R.side() ? "b" : "w"; } return G ? G.me : "w"; }
 function pieceColor(p) { return p ? (p < 8 ? "w" : "b") : null; }
+// mini board that plays out your arrows in order
+function renderViz() {
+  let el = $("#viz"); const arrows = (BS.draw || []).filter(a => a.from !== a.to);
+  if (!arrows.length || !R) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "viz"; document.body.appendChild(el); }
+  loadCtx(); const sans = [], left = arrows.slice(), sqn = s => "abcdefgh"[s & 7] + ((s >> 4) + 1);
+  // play them in whatever order fits whose turn it is
+  for (let guard = 0; left.length && guard < 40; guard++) {
+    let k = -1, mv = null;
+    for (let j = 0; j < left.length; j++) { const u = sqn(left[j].from) + sqn(left[j].to), m = R.parseUci(u) || R.parseUci(u + "q"); if (m) { k = j; mv = m; break; } }
+    if (k < 0) break; const a = left.splice(k, 1)[0];
+    sans.push(`<span style="color:${DRAW_COL[a.c] || DRAW_COL.g}">${esc(R.moveSan(mv))}</span>`); R.makeMove(mv);
+  }
+  for (const a of left) sans.push(`<span class="vx">${sqn(a.from)}–${sqn(a.to)}</span>`);
+  const fl = flip(); let h = "";
+  for (let rr = 0; rr < 8; rr++) for (let ff = 0; ff < 8; ff++) { const r = fl ? rr : 7 - rr, f = fl ? 7 - ff : ff, sq = r * 16 + f, p = R.pieceAt(sq); h += `<div class="sq ${(r + f) % 2 ? "l" : "d"}">${p ? PSVG[p] : ""}</div>`; }
+  el.innerHTML = `<div class="vzh"><b>After your arrows</b><button class="vzx" title="Clear arrows">✕</button></div><div class="vzb">${h}</div><div class="vzm">${sans.join(" ")}</div>`;
+  el.querySelector(".vzx").onclick = () => { BS.draw = []; drawArrows(); };
+}
+function boardSqAt(x, y) { const t = document.elementFromPoint(x, y), s = t && t.closest && t.closest("#board .sq"); return s ? +s.dataset.sq : -1; }
+function drawColor(e) { const alt = e.altKey || e.ctrlKey || e.metaKey; return e.shiftKey && alt ? "y" : e.shiftKey ? "r" : alt ? "b" : "g"; }
 $("#board").addEventListener("pointerdown", e => {
-  if (e.button === 2) return;
+  if (e.button === 2) { const sq = boardSqAt(e.clientX, e.clientY); if (sq >= 0) BS.rdown = { sq, c: drawColor(e) }; return; }
+  if (BS.draw && BS.draw.length) { BS.draw = []; drawArrows(); }
   const sqEl = e.target.closest(".sq"); if (!sqEl) return;
   const mode = canInteract(); if (!mode) return;
   const sq = +sqEl.dataset.sq; loadCtx(); const p = mode === "pre" ? virtualBoard()[sq] : R.pieceAt(sq);
@@ -640,6 +680,12 @@ $("#board").addEventListener("pointermove", e => {
   d.el.style.left = (e.clientX - size / 2) + "px"; d.el.style.top = (e.clientY - size / 2) + "px";
 });
 $("#board").addEventListener("pointerup", e => {
+  if (e.button === 2 && BS.rdown) {
+    const from = BS.rdown.sq, to = boardSqAt(e.clientX, e.clientY), c = BS.rdown.c; BS.rdown = null; if (to < 0) return;
+    BS.draw = BS.draw || []; const i = BS.draw.findIndex(a => a.from === from && a.to === to);
+    if (i >= 0) { const same = BS.draw[i].c === c; BS.draw.splice(i, 1); if (!same) BS.draw.push({ from, to, c }); } else BS.draw.push({ from, to, c });
+    drawArrows(); return;
+  }
   const d = BS.drag; if (!d) return; BS.drag = null; d.el.remove(); if (d.src) d.src.style.opacity = "";
   if (!d.moved) return;
   const t = document.elementFromPoint(e.clientX, e.clientY), sqEl = t && t.closest && t.closest("#board .sq");
@@ -2747,7 +2793,7 @@ function anEval() {
 function anSans() { const out = []; R.loadGame(AN.start, []); for (const u of AN.moves) { const m = R.parseUci(u); if (!m) break; out.push(R.moveSan(m)); R.makeMove(m); } return out; }
 function renderAnalysisPanel() {
   const side = $("#side"); R.loadGame(AN.start, AN.moves.slice(0, AN.ply)); const fen = R.getFen();
-  side.innerHTML = `<div class="sh"><h2>Analysis board</h2><p>Move freely. Synapse shows the eval.</p></div><div class="sb">
+  side.innerHTML = `<div class="sh"><h2>Analysis board</h2><p>Move freely. Synapse shows the eval. Right-click and drag to draw arrows.</p></div><div class="sb">
     <div class="engline" id="aneng">Thinking…</div>
     <div class="moves" id="anmoves"></div>
     <div class="btns"><button class="btn" data-n="0" aria-label="Start">⏮</button><button class="btn" data-n="-1" aria-label="Back">◀</button><button class="btn" data-n="1" aria-label="Forward">▶</button><button class="btn" data-n="9" aria-label="End">⏭</button><button class="btn" id="anFl">Flip</button></div>
