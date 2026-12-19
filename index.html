@@ -991,7 +991,7 @@ function liveAnalyze() {
     for (let i = 0; i < g.moves.length; i++) if (!LA.cls[i] && LA.evals[i] != null && LA.evals[i + 1] != null) {
       const pov = i % 2 ? -1 : 1, drop = winPct(pov * LA.evals[i]) - winPct(pov * LA.evals[i + 1]);
       const mate = LA.full[i + 1] && LA.full[i + 1].status === "checkmate";
-      LA.cls[i] = mate ? "best" : drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : i < 8 && drop <= 5 ? "book" : drop <= 2 ? "best" : drop <= 5 ? "excellent" : "good";
+      LA.cls[i] = mate ? "best" : drop >= 30 ? "blunder" : drop >= 20 ? "mistake" : drop >= 10 ? "inaccuracy" : i < 8 && drop <= 5 ? "book" : LA.full[i] && LA.full[i].best === g.moves[i] ? "best" : drop <= 5 ? "excellent" : "good";
       LA.drops = LA.drops || []; LA.drops[i] = drop;
     }
     const n = g.moves.length; LA.eval = LA.full[n] || LA.eval; LA.at = g.moves.slice(); LA.n = n; LA.lastDrop = (LA.drops || [])[n - 1] || 0;
@@ -2280,7 +2280,6 @@ function expectedPointsLoss(winPercentLoss) {
   return Math.max(0, Math.min(1, winPercentLoss / 100));
 }
 function classifyExpectedPointsLoss(loss) {
-  if (loss < 0.0005) return "best";
   if (loss < 0.02) return "excellent";
   if (loss < 0.05) return "good";
   if (loss < 0.10) return "inaccuracy";
@@ -2315,7 +2314,7 @@ function classify(rec, data) {
     let c;
     if (isBest && data.sacs[i] >= 200 && before < 85 && after > 40) c = "brilliant";
     else if (!isBest && epLoss >= 0.10 && before / 100 >= 0.65 && after / 100 <= 0.55) c = "miss";
-    else if (isBest || epLoss < 0.0005) c = i < 10 ? "book" : "best";
+    else if (isBest) c = i < 10 ? "book" : "best";
     else c = classifyExpectedPointsLoss(epLoss);
     cls.push(c);
   }
