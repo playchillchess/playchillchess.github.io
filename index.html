@@ -138,7 +138,7 @@ html.xmas .sq.d .co{color:#f4eee0}
 .sh{padding:16px 18px 10px;border-bottom:1px solid var(--line)}
 .sh h2{font-size:20px}
 .sh p{margin:4px 0 0;color:var(--muted);font-size:14px}
-.sb{padding:14px 18px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+.sb{padding:14px 18px;overflow:auto;display:flex;flex-direction:column;gap:16px}.sb>*{flex-shrink:0}
 .lab{font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px;display:flex;align-items:center;gap:6px}
 .lab svg{width:15px;height:15px;fill:var(--acc)}
 .tcs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
@@ -1184,13 +1184,14 @@ function coSave() { try { localStorage.setItem("cc.coach", JSON.stringify(coStat
 function coRating() { const rs = (S.player && S.player.ratings) || {}; let best = null; for (const c of CATS) if (rs[c] && (!best || (rs[c].n || 0) > (rs[best].n || 0))) best = c; return best && rs[best].n ? rs[best].r : Math.round(pzRating().r || 1200); }
 function coTurn() { R.loadGame(CO.start, CO.moves); return R.side() ? "b" : "w"; }
 function coRules(cat) {
+  if (CO.frozen && CO.frozen.cat === cat && CO.drill) return CO.frozen.r;
   const lvl = coSt(cat).lvl, adj = Math.max(-3, Math.min(4, (coRating() - 1200) / 300));
   const tol = Math.max(4, Math.round(22 - lvl * 1.6 - adj * 1.5));
   if (cat === "op") return { lvl, tol, slips: Math.max(0, 3 - Math.floor(lvl / 3)), errors: lvl <= 2 ? 1 : 0 };
   if (cat === "mg") return { lvl, tol, n: 8 + lvl, avg: Math.max(2, +(tol * 0.4).toFixed(1)), blunder: tol * 2 };
   const d = CO.drill; return { lvl, tol, lim: d ? (d.g === "win" ? Math.max(Math.round(d.lim * 0.6), d.lim - (lvl - 1) * 2) : d.lim + (lvl - 1) * 2) : 0 };
 }
-function coOppElo() { if (CO.cat === "eg") return 3300; const l = coSt(CO.cat).lvl; return Math.max(800, Math.min(3300, Math.round((coRating() - 250 + l * 90) / 10) * 10)); }
+function coOppElo() { if (CO.cat === "eg") return 3300; if (CO.frozen && CO.frozen.opp && CO.drill) return CO.frozen.opp; const l = coSt(CO.cat).lvl; return Math.max(800, Math.min(3300, Math.round((coRating() - 250 + l * 90) / 10) * 10)); }
 function coScore(r, ply) { if (r.status === "checkmate") return ply % 2 ? 10000 : -10000; if (r.status) return 0; return r.mate ? (r.mate > 0 ? 10000 : -10000) : r.cp; }
 const coPov = cp => CO.side === "w" ? cp : -cp;
 const coEvalTxt = cp => Math.abs(cp) >= 9000 ? (cp > 0 ? "mate for you" : "mate against you") : (cp > 0 ? "+" : "") + (cp / 100).toFixed(1);
@@ -1252,11 +1253,12 @@ async function coLeadIn(d, tok) {
   }
   return best && best.mv;
 }
-function coReset(cat, d) { CO.tok++; Object.assign(CO, { cat, drill: d, side: d ? d.s : "w", start: START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", threat: null, hints: 0, takebacks: 0, canTake: false, why: "", lvlMsg: "", state: d ? "wait" : "pick" }); }
+function coReset(cat, d) { CO.tok++; Object.assign(CO, { cat, drill: d, side: d ? d.s : "w", start: START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", threat: null, hints: 0, takebacks: 0, canTake: false, why: "", lvlMsg: "", frozen: null, state: d ? "wait" : "pick" }); }
 async function coStart(cat, i) {
   const list = CO_DRILLS[cat], d = list[i == null ? Math.floor(Math.random() * list.length) : i];
   coReset(cat, d); coSt(cat).tries++; const tok = CO.tok;
   if (cat === "eg") CO.start = d.gen ? coRandEnd(d.gen) || d.f : d.f;
+  CO.frozen = { cat, r: coRules(cat) }; CO.frozen.opp = coOppElo();
   BS.userFlip = false; renderBars(); renderBoard();
   if (cat === "op") { CO.msg = `Play the ${esc(d.n)} as ${d.s === "w" ? "White" : "Black"}. I'll play the other side.`; return coNext(); }
   if (cat === "eg") { CO.msg = esc(d.t) + (d.g === "win" ? " Win it." : " Hold the draw.") + (d.gen ? " Pieces start somewhere new each time." : ""); return coNext(); }
@@ -1362,7 +1364,7 @@ function coFinish(ok, why) {
 function coSummary() {
   if (CO.cat === "op" || !CO.losses.length) return "";
   const cnt = {}; for (const l of CO.log) cnt[l.k] = (cnt[l.k] || 0) + 1;
-  const avg = CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length, acc = Math.max(0, Math.min(100, 103.17 * Math.exp(-0.0435 * avg * 2) - 3.17));
+  const avg = CO.losses.reduce((a, b) => a + b, 0) / CO.losses.length, acc = CO.losses.reduce((a, l) => a + Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * l) - 3.1669)), 0) / CO.losses.length;
   const worst = CO.log.filter(l => l.loss != null).sort((a, b) => b.loss - a.loss)[0];
   return `<div class="cosum"><div><b>${acc.toFixed(0)}%</b><span>Accuracy</span></div><div><b>${(cnt.best || 0) + (cnt.excellent || 0)}</b><span>Top moves</span></div><div><b>${(cnt.mistake || 0) + (cnt.blunder || 0)}</b><span>Mistakes</span></div></div>${worst && worst.loss > 3 ? `<p class="muted">Biggest slip: ${esc(worst.san)}${worst.best ? ` (better was ${esc(worst.best)})` : ""}.</p>` : ""}`;
 }
