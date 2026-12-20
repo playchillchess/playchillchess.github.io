@@ -38,11 +38,11 @@ nav.main a{flex:none}
 @media(max-width:600px){nav.main a{padding:7px 9px;font-size:15px}nav.main{-webkit-overflow-scrolling:touch;mask-image:linear-gradient(90deg,#000 90%,transparent)}}
 nav.main a:hover{color:var(--ink);background:var(--panel2)}
 nav.main a.on{color:var(--ink);background:var(--panel2)}
-#viz{position:fixed;right:18px;bottom:18px;z-index:60;width:220px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px;animation:vzin .15s ease-out}
-@keyframes vzin{from{opacity:0;transform:translateY(8px)}}#viz .vzh{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px}
-#viz .vzx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px}#viz .vzb{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:6px;overflow:hidden}
-#viz .vzb .sq{position:relative}#viz .vzb svg{width:100%;height:100%;display:block}#viz .vzm{font-size:12px;margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-weight:600}#viz .vx{color:var(--muted);font-weight:400}
-@media(max-width:700px){#viz{width:160px;right:8px;bottom:8px}}
+#viz{position:fixed;right:18px;bottom:18px;z-index:60;width:300px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px;animation:vzin .15s ease-out}
+@keyframes vzin{from{opacity:0;transform:translateY(8px)}}#viz .vzh{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:6px}
+#viz .vzx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px}#viz .vzb{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);aspect-ratio:1;border-radius:6px;overflow:hidden}
+#viz .vzb .sq{position:relative}#viz .vzb svg{width:100%;height:100%;display:block}#viz .vzm{font-size:14px;margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;font-weight:600}#viz .vx{color:var(--muted);font-weight:400}
+
 .cotabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}.cotabs .btn{display:flex;flex-direction:column;align-items:center;padding:8px 4px}.cotabs .btn small{font-size:11px;color:var(--muted)}.cotabs .btn.on{outline:2px solid var(--acc)}
 .colist{display:grid;gap:6px;margin:10px 0}.colist .bot{text-align:left;width:100%;cursor:pointer}.colist small{display:block;color:var(--muted)}
 .corules{font-size:13px;margin:10px 0;color:var(--ink)}.corules small{color:var(--muted)}.cobar{height:8px;border-radius:4px;background:var(--panel2);margin:6px 0 4px;overflow:hidden}.cobar i{display:block;height:100%;background:var(--win);transition:width .3s}.cobar.bad i{background:var(--loss)}
@@ -654,7 +654,24 @@ function renderViz() {
   for (let rr = 0; rr < 8; rr++) for (let ff = 0; ff < 8; ff++) { const r = fl ? rr : 7 - rr, f = fl ? 7 - ff : ff, sq = r * 16 + f, p = R.pieceAt(sq); h += `<div class="sq ${(r + f) % 2 ? "l" : "d"}">${p ? PSVG[p] : ""}</div>`; }
   el.innerHTML = `<div class="vzh"><b>After your arrows</b><button class="vzx" title="Clear arrows">✕</button></div><div class="vzb">${h}</div><div class="vzm">${sans.join(" ")}</div>`;
   el.querySelector(".vzx").onclick = () => { BS.draw = []; drawArrows(); };
+  placeViz();
 }
+// sit right under the side panel, as wide as it, when there's room; otherwise a bigger corner card
+function placeViz() {
+  const el = $("#viz"), sd = $("#side"); if (!el) return;
+  const r = sd && sd.offsetParent ? sd.getBoundingClientRect() : null, extra = 70;
+  if (r && innerWidth > 1000) {
+    const top = r.bottom + 12, room = innerHeight - top - 16 - extra, w = Math.min(r.width, room);
+    if (w >= 260) { Object.assign(el.style, { left: r.left + "px", top: top + "px", right: "auto", bottom: "auto", width: w + "px" }); return; }
+    // no room under the panel: use the empty space beside the board or panel if there is some
+    const bd = $("#board").getBoundingClientRect(), nav = $("#nav") ? $("#nav").getBoundingClientRect() : { right: 0 };
+    const leftGap = bd.left - Math.max(0, nav.right) - 32, rightGap = innerWidth - r.right - 32, gap = Math.max(leftGap, rightGap);
+    if (gap >= 240) { const w3 = Math.min(gap, 380, innerHeight - bd.top - 90); Object.assign(el.style, { left: (leftGap >= rightGap ? bd.left - 16 - w3 : r.right + 16) + "px", top: bd.top + "px", right: "auto", bottom: "auto", width: w3 + "px" }); return; }
+    const w2 = Math.min(r.width, innerHeight * 0.55); Object.assign(el.style, { left: (r.left + (r.width - w2) / 2) + "px", top: "auto", right: "auto", bottom: "16px", width: w2 + "px" }); return;
+  }
+  Object.assign(el.style, { left: "auto", top: "auto", right: "12px", bottom: "12px", width: Math.min(300, innerWidth * 0.55) + "px" });
+}
+addEventListener("resize", placeViz); addEventListener("scroll", placeViz, true);
 function boardSqAt(x, y) { const t = document.elementFromPoint(x, y), s = t && t.closest && t.closest("#board .sq"); return s ? +s.dataset.sq : -1; }
 function drawColor(e) { const red = e.shiftKey || e.ctrlKey, blue = e.altKey || e.metaKey; return red && blue ? "y" : red ? "r" : blue ? "b" : "g"; }
 // nearest square to a point, even when the pointer has left the board
@@ -1302,7 +1319,7 @@ async function coLeadIn(d, tok) {
   }
   return best && best.mv;
 }
-function coReset(cat, d) { CO.tok++; Object.assign(CO, { cat, drill: d, side: d ? d.s : "w", start: START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", threat: null, hints: 0, takebacks: 0, canTake: false, why: "", lvlMsg: "", frozen: null, state: d ? "wait" : "pick" }); }
+function coReset(cat, d) { if (CO.drill && CO.state !== "pass" && CO.state !== "fail") coRecordForJim(); CO.tok++; Object.assign(CO, { recorded: false, cat, drill: d, side: d ? d.s : "w", start: START, moves: [], log: [], losses: [], slips: 0, errors: 0, prev: null, uMoves: 0, msg: "", note: "", threat: null, hints: 0, takebacks: 0, canTake: false, why: "", lvlMsg: "", frozen: null, state: d ? "wait" : "pick" }); }
 async function coStart(cat, i) {
   const list = CO_DRILLS[cat], d = list[i == null ? Math.floor(Math.random() * list.length) : i];
   coReset(cat, d); coSt(cat).tries++; const tok = CO.tok;
@@ -1402,7 +1419,19 @@ function coGameOver(st) {
   if (st === "checkmate") { const won = coTurn() !== CO.side; return coFinish(CO.cat === "eg" ? (d.g === "win" ? won : false) : won, won ? "Checkmate!" : "You got mated."); }
   return coFinish(CO.cat === "eg" && d.g === "draw", "The game is drawn.");
 }
+// Jim's own Coach practice feeds Jim - Bot (only the "Jim - Test" account)
+function coRecordForJim() {
+  try {
+    if (Store.mode !== "cloud" || !S.player || !/^jim\s*-\s*test$/i.test(String(S.player.handle || "").trim()) || !CO.drill || CO.cat !== "mg" || CO.recorded) return;
+    const mine = CO.moves.slice(CO.base).filter((_, k) => k % 2 === 0).length; if (mine < 1) return; CO.recorded = true;
+    R.loadGame(CO.start, []); const sans = []; for (const u of CO.moves) { const m = R.parseUci(u); if (!m) break; sans.push(R.moveSan(m)); R.makeMove(m); }
+    const rec = Object.assign({ ts: Date.now(), me: CO.side, m: sans.join(" "), cc: 1, co: 1, f: CO.base }, CO.start !== START ? { fen: CO.start } : {});
+    (async () => { const sh = (await jnShared()) || {}, list = (sh.games || []).concat([rec]).slice(-1500);
+      await FB.setDoc(FB.doc(FB.db, "botstats", "jimnet_sync"), { games: list, checked: sh.checked || 0 }); console.log(`Saved ${mine} middlegame moves for Jim - Bot to learn from`); if (JN.W && !JN.training) jnSelfTrain(); })().catch(e => console.warn("coach save", e && e.code));
+  } catch (e) {}
+}
 function coFinish(ok, why) {
+  coRecordForJim();
   CO.tok++; CO.state = ok ? "pass" : "fail"; CO.canTake = false; sfx(ok ? "end" : "low");
   const s = coSt(CO.cat), old = s.lvl;
   if (ok) { s.pass++; s.streak = (s.streak || 0) + 1; s.done[CO.drill.n] = (s.done[CO.drill.n] || 0) + 1; s.lvl = Math.min(10, s.lvl + (s.streak >= 3 && s.lvl < 9 ? 2 : 1)); if (s.lvl - old > 1) s.streak = 0; }
@@ -1958,7 +1987,7 @@ const pbLessons = id => { try { return JSON.parse(localStorage.getItem("cc.pbles
 function pbView(bot, L) {
   const has = a => a && a.flat().reduce((x, y) => x + y, 0) >= 30;
   const played = ((LBS[bot.id] || {}).n || 0) + (+(localStorage.getItem("cc.pbplays." + bot.id) || 0)), rate = pbCurve(L);
-  const learned = Math.min(0.05, rate * played);   // never more than 5%: 95% stays exactly his current play
+  const learned = Math.min(0.075, rate * played);   // never more than 7.5%: the rest stays exactly his current play
   let loss = has(L.loss) ? L.loss : null;
   if (loss && learned > 0) loss = loss.map(r => { const bad = r[3] + r[4] + r[5], shift = bad * learned; const k = bad ? 1 - shift / bad : 1; return [r[0] + shift * 0.6, r[1] + shift * 0.4, r[2], r[3] * k, r[4] * k, r[5] * k]; });
   return { jim: true, book: L.book, f: L.f, bad: L.bad, loss, depth: has(L.depth) ? L.depth : null, time2: L.time2, lessons: pbLessons(bot.id), lessonRate: rate, learned, played };
@@ -1987,7 +2016,7 @@ function jimMove(g, lb, eloIn) {
   const ws = pool.map(k => { R.loadGame(g.start, g.moves); const x = legal[k];
     let w = Math.pow(jimW(lb.f, st, x), 1.3);   // what kind of move Jim picks here
     if (bad && lb.bad && lb.bad.size) w *= jimW(lb.bad, st, x) * 5;   // what Jim's mistakes look like
-    if (bad && lb.lessons) { const ln2 = lb.lessons[moveFeat(x).split("|")[0]] || 0; w /= 1 + Math.min(0.05 / Math.max(1e-6, lb.lessonRate), ln2) * lb.lessonRate * 20; }   // minus lessons from its own losses
+    if (bad && lb.lessons) { const ln2 = lb.lessons[moveFeat(x).split("|")[0]] || 0; w /= 1 + Math.min(0.075 / Math.max(1e-6, lb.lessonRate), ln2) * lb.lessonRate * 20; }   // minus lessons from its own losses
     return w; });
   let tot = ws.reduce((a, b) => a + b, 0), rr = Math.random() * tot;
   for (let j = 0; j < pool.length; j++) { rr -= ws[j]; if (rr <= 0) { R.loadGame(g.start, g.moves); if (bad) (g.badKinds = g.badKinds || []).push(moveFeat(legal[pool[j]]).split("|")[0]); return R.moveUci(legal[pool[j]]); } }
@@ -2044,7 +2073,7 @@ async function jnLoad() {
   JN.ready = (async () => {
     const meta = await (await fetch("jim_meta.json", { cache: "no-cache" })).json();
     try { const db = await jnDB(); const W = await new Promise(r => { const q = db.transaction("w").objectStore("w").get("jim"); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
-      if (W && W.ver === meta.ver && W.code === 3 && W.H1 === meta.H1 && W.w1 && W.w1.length === 902 * meta.H1) { /* only a copy this code made itself */ JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
+      if (W && W.ver === meta.ver && W.code === 3 && W.H1 === meta.H1 && W.w1 && W.w1.length === 902 * meta.H1) { /* only a copy this code made itself */ JN.W = W; JN.meta = meta; jnSelfTrain(); setTimeout(jnDrill, 45000); setTimeout(jnPolish, 3000); return JN; } } catch (e) {}
     const parts = await Promise.all((meta.parts || ["jim_model.bin"]).map(async p => new Uint8Array(await (await fetch(p)).arrayBuffer())));
     const buf = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); { let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; } } let off = 0;
     const layer = (rows, cols) => {   // int8 weights with one float32 scale per output column, then float32 biases
@@ -2053,7 +2082,7 @@ async function jnLoad() {
       const w = new Float32Array(rows * cols); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) w[i * cols + j] = q[i * cols + j] * sc[j];
       const b = new Float32Array(buf.slice(off, off + cols * 4).buffer); off += cols * 4; return [w, b]; };
     const H1 = meta.H1, H2 = meta.H2, [w1, b1] = layer(902, H1), [w2, b2] = layer(H1, H2), [w3, b3] = layer(H2, 4096);
-    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0, polished: meta.polished ? 1 : 0, code: 3 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnPolish, 3000); return JN;
+    JN.W = { H1, H2, w1, b1, w2, b2, w3, b3, ts: meta.last_ts, ver: meta.ver, n: 0, polished: meta.polished ? 1 : 0, code: 3 }; JN.meta = meta; jnSave(JN.W); jnSelfTrain(); setTimeout(jnDrill, 45000); setTimeout(jnPolish, 3000); return JN;
   })().catch(e => { console.warn("Jim network unavailable", e); JN.ready = null; return null; });
   return JN.ready;
 }
@@ -2079,8 +2108,8 @@ async function jnSelfTrain() {
     }
     const W = JN.W, done = W.n || 0; if (list.length <= done) { JN.training = false; return; }
     const samples = [];
-    for (const g of list.slice(done)) { const sans = g.m.split(" "); R.loadGame(START, []); for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
-      if ((i % 2 ? "b" : "w") === g.me) { const x = jnEncode(i, !!g.o); samples.push([x, jnIdx(m, x.stm), g.o ? 0.0006 : 0.002]); } R.makeMove(m); } }
+    for (const g of list.slice(done)) { const sans = g.m.split(" "), st0 = g.fen || START; R.loadGame(st0, []); for (let i = 0; i < sans.length; i++) { const want = sans[i].replace(/[+#!?]/g, ""), m = R.legalMoves().find(x => R.moveSan(x).replace(/[+#]/g, "") === want); if (!m) break;
+      if ((R.side() ? "b" : "w") === g.me && i >= (g.f || 0)) { const x = jnEncode(i, !!g.o); samples.push([x, jnIdx(m, x.stm), g.o ? 0.0006 : 0.002]); } R.makeMove(m); } }
     for (let ep = 0; ep < 2; ep++) for (let k = 0; k < samples.length; k++) { jnTrainStep(W, samples[k][0], samples[k][1], samples[k][2]); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); }   // same order everywhere
     W.n = list.length; W.ts = list[list.length - 1].ts; await jnSave(W);
     console.log(`Jim - Bot trained on ${list.length - done} new games (shared with everyone)`);
@@ -2184,6 +2213,36 @@ function bnMove(g, bot, elo) {
   legal.forEach((m, k) => { const u = R.moveUci(m); if (u.length > 4 && u[4] !== "q") ws[k] *= 0.02; });
   const tot = ws.reduce((a, b) => a + b, 0); let r = Math.random() * tot, pick = 0; for (let k = 0; k < legal.length; k++) { r -= ws[k]; if (r <= 0) { pick = k; break; } }
   R.loadGame(g.start, g.moves); console.log(`${bot.name} (${elo}, net trained ${B.steps} steps): ${R.moveSan(legal[pick])}`); return R.moveUci(legal[pick]);
+}
+// Jim - Bot practises Coach middlegames on its own: where its pick was a real mistake,
+// it nudges towards the better move at 7.5% of the normal learning rate, so his style stays his
+async function jnDrill() {
+  if (!JN.W || JN.drilling || JN.training) return; JN.drilling = true;
+  try {
+    const d = CO_DRILLS.mg[Math.floor(Math.random() * CO_DRILLS.mg.length)], mv = d.m.slice();
+    for (let i = 0, k = 2 * (3 + Math.floor(Math.random() * 5)); i < k; i++) { const r = await Eng.call({ cmd: "move", fen: START, moves: mv.slice(), elo: 2600, style: "synapse", time: 150 }).catch(() => null); if (!r || !r.best) break; mv.push(r.best); }
+    R.loadGame(START, mv); if ((R.side() ? "b" : "w") !== d.s) mv.pop();
+    const g = { start: START, moves: mv }; let fixed = 0, n = 0;
+    for (let k = 0; k < 10; k++) {
+      R.loadGame(START, g.moves); if (R.status()) break;
+      const before = await Eng.call({ cmd: "eval", fen: START, moves: g.moves.slice(), time: 300 }).catch(() => null); if (!before || !before.best) break;
+      const u = jimNetMove(g); if (!u) break; n++;
+      if (u !== before.best) {
+        const after = await Eng.call({ cmd: "eval", fen: START, moves: g.moves.concat([u]), time: 300 }).catch(() => null);
+        const sg = d.s === "w" ? 1 : -1, sc = r => r.mate ? (r.mate > 0 ? 10000 : -10000) : r.cp;
+        if (after && winPct(sg * sc(before)) - winPct(sg * sc(after)) >= 10) {
+          R.loadGame(START, g.moves); const x = jnEncode(g.moves.length), m = R.parseUci(before.best);
+          if (m) { R.loadGame(START, g.moves); jnTrainStep(JN.W, x, jnIdx(m, x.stm), 0.002 * 0.075); fixed++; }
+        }
+      }
+      g.moves.push(u); R.loadGame(START, g.moves); if (R.status()) break;
+      const o = await Eng.call({ cmd: "move", fen: START, moves: g.moves.slice(), elo: 1600, style: "synapse", time: 200 }).catch(() => null); if (!o || !o.best) break; g.moves.push(o.best);
+      await new Promise(r => setTimeout(r, 50));
+    }
+    JN.W.drills = (JN.W.drills || 0) + 1; await jnSave(JN.W);
+    console.log(`Jim - Bot practised a ${d.n} middlegame: ${n} moves, ${fixed} mistakes learned from at 7.5%`);
+  } catch (e) { console.warn("Jim drill skipped", e); }
+  JN.drilling = false;
 }
 function jimNetMove(g) {
   R.loadGame(g.start, g.moves); const legal = R.legalMoves(); if (!legal.length || !JN.W) return null;
