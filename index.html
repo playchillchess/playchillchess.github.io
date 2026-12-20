@@ -742,7 +742,7 @@ document.addEventListener("keydown", e => {
 });
 
 // play: setup panel
-function selBot() { const b = botOf(S.setup.bot); const e = S.setup.botElo[b.id]; if (b.id === "synapse" && e >= 100 && e <= 3300) b.elo = e; if (b.learner) b.elo = learnerElo(b); if (b.id === "adaptive") { const r = S.player && S.player.ratings && S.player.ratings[S.setup.cat]; b.elo = Math.max(400, Math.min(3000, Math.round(r ? r.r : 1500))); } return b; }
+function selBot(id = S.setup.bot) { const b = botOf(id); const e = S.setup.botElo[b.id]; if (b.id === "synapse" && e >= 100 && e <= 3300) b.elo = e; if (b.learner) b.elo = learnerElo(b); if (b.id === "adaptive") { const r = S.player && S.player.ratings && S.player.ratings[S.setup.cat]; b.elo = Math.max(400, Math.min(3000, Math.round(r ? r.r : 1500))); } return b; }
 function saveSetup() { try { localStorage.setItem("cc.setup.v1", JSON.stringify(S.setup)); } catch (e) {} }
 function previewHtml() {
   if (S.setup.mode !== "bots") return onlinePreview();
@@ -2219,25 +2219,22 @@ function bnMove(g, bot, elo) {
 async function jnDrill() {
   if (!JN.W || JN.drilling || JN.training) return; JN.drilling = true;
   try {
-    const d = CO_DRILLS.mg[Math.floor(Math.random() * CO_DRILLS.mg.length)], mv = d.m.slice();
-    for (let i = 0, k = 2 * (3 + Math.floor(Math.random() * 5)); i < k; i++) { const r = await Eng.call({ cmd: "move", fen: START, moves: mv.slice(), elo: 2600, style: "synapse", time: 150 }).catch(() => null); if (!r || !r.best) break; mv.push(r.best); }
-    R.loadGame(START, mv); if ((R.side() ? "b" : "w") !== d.s) mv.pop();
-    const g = { start: START, moves: mv }; let fixed = 0, n = 0;
+    const d = CO_DRILLS.mg[Math.floor(Math.random() * CO_DRILLS.mg.length)];
+    const g = { start: START, moves: d.m.slice() }; let fixed = 0, n = 0;
     for (let k = 0; k < 10; k++) {
       R.loadGame(START, g.moves); if (R.status()) break;
-      const before = await Eng.call({ cmd: "eval", fen: START, moves: g.moves.slice(), time: 300 }).catch(() => null); if (!before || !before.best) break;
       const u = jimNetMove(g); if (!u) break; n++;
-      if (u !== before.best) {
-        const after = await Eng.call({ cmd: "eval", fen: START, moves: g.moves.concat([u]), time: 300 }).catch(() => null);
-        const sg = d.s === "w" ? 1 : -1, sc = r => r.mate ? (r.mate > 0 ? 10000 : -10000) : r.cp;
-        if (after && winPct(sg * sc(before)) - winPct(sg * sc(after)) >= 10) {
-          R.loadGame(START, g.moves); const x = jnEncode(g.moves.length), m = R.parseUci(before.best);
-          if (m) { R.loadGame(START, g.moves); jnTrainStep(JN.W, x, jnIdx(m, x.stm), 0.002 * 0.075); fixed++; }
-        }
+      const legal = R.legalMoves(), played = legal.findIndex(m => R.moveUci(m) === u);
+      const scores = rootScores(legal, 3), top = Math.max(...scores);
+      if (winPct(top) - winPct(scores[played]) >= 10) {
+        const x = jnEncode(g.moves.length), m = legal[scores.indexOf(top)];
+        jnTrainStep(JN.W, x, jnIdx(m, x.stm), 0.002 * 0.075); fixed++;
       }
       g.moves.push(u); R.loadGame(START, g.moves); if (R.status()) break;
-      const o = await Eng.call({ cmd: "move", fen: START, moves: g.moves.slice(), elo: 1600, style: "synapse", time: 200 }).catch(() => null); if (!o || !o.best) break; g.moves.push(o.best);
-      await new Promise(r => setTimeout(r, 50));
+      await sleep(50);
+      const reply = learnedMove(g, null, 1600); if (!reply) break;
+      g.moves.push(reply);
+      await sleep(50);
     }
     JN.W.drills = (JN.W.drills || 0) + 1; await jnSave(JN.W);
     console.log(`Jim - Bot practised a ${d.n} middlegame: ${n} moves, ${fixed} mistakes learned from at 7.5%`);
@@ -2362,7 +2359,10 @@ async function botTurn() {
   if (g.bot.learner && !g.bot.engine) {   // play what people near this rating played here, if anyone has
     const lb = await bookFor(g.bot).catch(() => null); if (G !== g || g.over || g.token !== tok) return;
     const u = learnedMove(g, lb);   // learning bots never ask Synapse: they only know what they've learned
-    if (u) { const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = g.tc.d ? (ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0)) : Math.min(ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0), clk * 0.06 - (now() - t0), clk < 3000 ? 0 : clk - 3000); if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; } applyMove(u, true); updateStatus(); return; }
+    if (!u) return;
+    const ld = g.tc.d ? null : (playerDelay(lb, g, u, g.tc.b, clk) ?? learnedDelay(lb, g.moves.length, g.tc.b, clk)), wait = g.tc.d ? (ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0)) : Math.min(ld != null ? ld - (now() - t0) : humanDelay(g, clk, now() - t0), clk * 0.06 - (now() - t0), clk < 3000 ? 0 : clk - 3000);
+    if (wait > 0) { await sleep(wait); if (G !== g || g.over || g.token !== tok) return; }
+    applyMove(u, true); updateStatus(); return;
   }
   try { res = await Eng.call(msg); } catch (e) { console.error(e); toast("The engine hit a problem; retrying."); await sleep(500); if (G === g && g.token === tok) botTurn(); return; }
   if (G !== g || g.over || g.token !== tok) return;
@@ -2708,9 +2708,10 @@ function openReview(id, rec) {
   if (!RV.data) runReview();
 }
 async function runReview() {
-  const rv = RV; if (!rv || rv.running) return; rv.running = true; renderReviewPanel();
+  const rv = RV; if (!rv || rv.running) return; rv.running = true; renderReviewPanel(true);
   try {
-    const d = await Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 600, timeMax: 950, verify: 700 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.verify ? 60 + 40 * p.verify / p.vof : 60 * p.done / p.of) + "%"; });
+    rv.pending = Eng.call({ cmd: "review", fen: rv.rec.start || START, moves: rv.rec.moves, timeMin: 600, timeMax: 950, verify: 700 }, p => { const el = $("#rvprog"); if (el && RV === rv) el.style.width = (p.verify ? 60 + 40 * p.verify / p.vof : 60 * p.done / p.of) + "%"; });
+    const d = await rv.pending;
     const c = classify(rv.rec, d);
     const newAccuracy = Math.round(c.acc[rv.rec.me] * 10) / 10;
     const hadStoredAccuracy = rv.rec.accuracy != null && Number.isFinite(Number(rv.rec.accuracy));
@@ -2732,9 +2733,10 @@ async function runReview() {
       if (S.route === "profile") renderProfile();
     }
   } catch (e) { rv.running = false; toast("Review failed: " + e.message); }
-  if (RV === rv) { renderReviewPanel(); renderBoard(); }
+  rv.pending = null;
+  if (RV === rv && S.route === "review") { renderReviewPanel(true); renderBoard(); }
 }
-function reviewGo(p) { if (!RV) return; const n = RV.rec.moves.length; p = Math.max(0, Math.min(n, p)); if (p === RV.ply) return; const fwd = p === RV.ply + 1; RV.ply = p; BS.arrows = []; if (fwd) { R.loadGame(RV.rec.start || START, RV.rec.moves.slice(0, p - 1)); const m = R.parseUci(RV.rec.moves[p - 1]); if (m) BS.anim = { from: R.mFrom(m), to: R.mTo(m) }; } reviewArrow(); renderBoard(); renderReviewMoves(); renderReviewInfo(); }
+function reviewGo(p) { if (!RV) return; const n = RV.rec.moves.length; p = Math.max(0, Math.min(n, p)); if (p === RV.ply) return; const fwd = p === RV.ply + 1; RV.ply = p; BS.arrows = []; if (fwd) { R.loadGame(RV.rec.start || START, RV.rec.moves.slice(0, p - 1)); const m = R.parseUci(RV.rec.moves[p - 1]); if (m) BS.anim = { from: R.mFrom(m), to: R.mTo(m) }; } reviewArrow(); renderBoard(); renderReviewMoves(); renderReviewInfo(); renderBotMoves(); }
 function reviewArrow() { BS.arrows = []; if (!RV || !RV.data || RV.ply < 1) return; const i = RV.ply - 1, b = RV.data.bests[i], c = RV.data.cls[i]; if (b && b !== RV.rec.moves[i] && ["inaccuracy", "mistake", "miss", "blunder"].includes(c)) { const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = [{ from: sq(b.slice(0, 2)), to: sq(b.slice(2, 4)), col: "rgba(95,184,95,.8)" }]; } }
 function pgnOf(rec) {
   const d = new Date(rec.ended), ds = d.getFullYear() + "." + String(d.getMonth() + 1).padStart(2, "0") + "." + String(d.getDate()).padStart(2, "0");
@@ -2743,13 +2745,15 @@ function pgnOf(rec) {
   let mv = ""; rec.sans.forEach((s, i) => { mv += (i % 2 === 0 ? (i / 2 + 1) + ". " : "") + s + " "; });
   return `[Event "ChillChess ${rec.rated ? "rated" : "casual"} ${CAT_NAME[rec.cat].toLowerCase()} game"]\n[Site "chillchess"]\n[Date "${ds}"]\n[White "${w}"]\n[Black "${b}"]\n[Result "${rec.result}"]\n[WhiteElo "${we}"]\n[BlackElo "${be}"]\n[TimeControl "${rec.tc.d ? "1/" + rec.tc.d * 86400 : rec.tc.b + "+" + rec.tc.i}"]\n[Termination "${rec.reason}"]\n\n${mv}${rec.result}\n`;
 }
-function renderReviewPanel() {
+function renderReviewPanel(keepBotMoves) {
   const rv = RV, side = $("#side"); if (!rv) return; const r = rv.rec, won = r.score === 1, lost = r.score === 0;
+  const botMoves = keepBotMoves && $("#botMoves");
   side.innerHTML = `<div class="sh"><h2>Game review</h2><p>${r.imported ? `${esc(r.whiteName || "White")} vs ${esc(r.bot.name)}${r.resultText ? " · " + esc(r.resultText) : ""} · uploaded PGN` : `${won ? "Win" : lost ? "Loss" : "Draw"} vs ${esc(r.bot.name)} (${r.bot.elo}) · ${tcLabel(r.tc)} · by ${esc(r.reason)}`}</p></div><div class="sb">
     ${rv.running ? `<div><div class="lab">Synapse is checking every move…</div><div class="prog"><i id="rvprog"></i></div></div>` : rv.data ? "" : `<button class="btn big" id="rvRun">Review this game</button>`}
     <div id="rvinfo"></div>
     <div class="moves" id="rvmoves" style="max-height:220px"></div>
     <div class="btns"><button class="btn" data-n="0" aria-label="First move">⏮</button><button class="btn" data-n="-1" aria-label="Previous move">◀</button><button class="btn" data-n="1" aria-label="Next move">▶</button><button class="btn" data-n="9" aria-label="Last move">⏭</button><button class="btn" id="rvFl">Flip</button></div>
+    <div id="botMoves"></div>
     <div class="btns"><button class="btn" id="rvPgn">Copy PGN</button><button class="btn" id="rvAn">Open in analysis</button></div>
   </div>`;
   if ($("#rvRun")) $("#rvRun").onclick = runReview;
@@ -2758,6 +2762,7 @@ function renderReviewPanel() {
   $("#rvPgn").onclick = () => copyText(pgnOf(r), "PGN copied.");
   $("#rvAn").onclick = () => { AN.start = r.start || START; AN.moves = r.moves.slice(); AN.ply = RV.ply; AN.eval = null; go("analysis"); };
   renderReviewMoves(); renderReviewInfo();
+  if (botMoves) $("#botMoves").replaceWith(botMoves); else renderBotMoves();
 }
 function renderReviewMoves() { const el = $("#rvmoves"); if (!el || !RV) return; el.innerHTML = moveListHtml(RV.rec.sans, RV.ply, RV.data && RV.data.cls); el.querySelectorAll("[data-ply]").forEach(s => s.onclick = () => reviewGo(+s.dataset.ply)); const c = el.querySelector(".cur"); if (c) c.scrollIntoView({ block: "nearest" }); }
 const ELO_MAP = [[0, 150], [40, 250], [50, 450], [60, 700], [70, 1000], [75, 1200], [80, 1450], [85, 1750], [90, 2100], [93, 2350], [95, 2550], [97, 2800], [100, 3100]];
@@ -2832,6 +2837,50 @@ function renderReviewInfo() {
 function uciToSan(rec, ply, u) { try { R.loadGame(rec.start || START, rec.moves.slice(0, ply)); const m = R.parseUci(u); return m ? R.moveSan(m) : u; } catch (e) { return u; } }
 async function copyText(t, ok) { try { await navigator.clipboard.writeText(t); toast(ok); } catch (e) { modal(`<h2>Copy</h2><textarea class="fen" rows="10" readonly>${esc(t)}</textarea><button class="btn" id="mx">Close</button>`, b => { b.querySelector("textarea").select(); b.querySelector("#mx").onclick = closeModal; }); } }
 
+function renderBotMoves() {
+  const el = $("#botMoves"), g = loadCtx();
+  if (R.status()) { el.innerHTML = '<div class="status">This position is over.</div>'; return; }
+  const turn = R.side() ? "Black" : "White";
+  el.innerHTML = '<button class="btn">Compare bot moves</button><div></div>';
+  const [button, results] = el.children;
+  button.onclick = async () => {
+    button.disabled = true;
+    const synapse = botOf("synapse"), jim = selBot("lc_cbj");
+    const others = BOTS.filter(b => !b.legacy && !b.engine && b.id !== synapse.id && b.id !== jim.id);
+    const bots = [synapse, jim, ...others.map(b => selBot(b.id))];
+    const current = () => results.isConnected && S.route === g.mode;
+    results.innerHTML = `<table class="ctab"><caption class="lab">${turn} to move</caption><tbody>${bots.map(b => `<tr><td>${esc(b.name)}${b === synapse ? " · best move" : ""}</td><td class="num" data-move="${b.id}">…</td></tr>`).join("")}</tbody></table>`;
+    const run = async (bot, pick) => {
+      const cell = results.querySelector(`[data-move="${bot.id}"]`);
+      let san = "";
+      try {
+        const u = await pick();
+        if (!current()) return;
+        R.loadGame(g.start, g.moves); const m = u && R.parseUci(u);
+        if (m) san = R.moveSan(m);
+      } catch (e) {}
+      cell.textContent = san || "Unavailable";
+    };
+    const learned = bots.filter(b => b.learner).map(bot => run(bot, async () => {
+      const lb = await bookFor(bot).catch(() => null);
+      if (current()) return learnedMove({ ...g, bot }, lb);
+    }));
+    await run(synapse, async () => {
+      const best = g.mode === "review"
+        ? (RV.data || await RV.pending?.catch(() => null))?.bests[g.moves.length]
+        : (AN.eval || await AN.pending)?.best;
+      if (current()) return best || (await Eng.call({ cmd: "eval", fen: g.start, moves: g.moves, time: 1200 })).best;
+    });
+    for (const bot of bots) {
+      if (!current()) return;
+      if (bot === synapse || bot.learner) continue;
+      await run(bot, async () => (await Eng.call({ cmd: "move", fen: g.start, moves: g.moves, elo: bot.elo, style: bot.style, time: 700 })).best);
+    }
+    await Promise.all(learned);
+    button.disabled = false;
+  };
+}
+
 // analysis
 function analysisMove(u) { R.loadGame(AN.start, AN.moves.slice(0, AN.ply)); const m = R.parseUci(u); if (!m) return renderBoard(); BS.anim = BS.noAnim ? null : { from: R.mFrom(m), to: R.mTo(m) }; BS.noAnim = false; const cap = !!R.pieceAt(R.mTo(m)); AN.moves = AN.moves.slice(0, AN.ply); AN.moves.push(u); AN.ply++; sfx(cap ? "cap" : "move"); afterAn(); }
 function anGo(p) { p = Math.max(0, Math.min(AN.moves.length, p)); if (p === AN.ply) return; AN.ply = p; afterAn(); }
@@ -2845,12 +2894,13 @@ function parsePgn(txt) {
   return { headers, start, moves };
 }
 function afterAn() { AN.eval = null; BS.arrows = []; renderBoard(); renderAnalysisPanel(); anEval(); }
-let anTimer = 0;
 function anEval() {
-  clearTimeout(anTimer); const seq = ++AN.seq;
-  anTimer = setTimeout(async () => {
-    try { const r = await Eng.call({ cmd: "eval", fen: AN.start, moves: AN.moves.slice(0, AN.ply), time: 1200 }); if (seq !== AN.seq || S.route !== "analysis") return; AN.eval = r; const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = r.best ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : []; renderBoard(); renderAnalysisEngine(); } catch (e) {}
-  }, 250);
+  const seq = ++AN.seq;
+  AN.pending = (async () => {
+    await sleep(250);
+    if (seq !== AN.seq || S.route !== "analysis") return;
+    try { const r = await Eng.call({ cmd: "eval", fen: AN.start, moves: AN.moves.slice(0, AN.ply), time: 1200 }); if (seq !== AN.seq || S.route !== "analysis") return; AN.eval = r; const sq = s => (s.charCodeAt(0) - 97) + 16 * (s.charCodeAt(1) - 49); BS.arrows = r.best ? [{ from: sq(r.best.slice(0, 2)), to: sq(r.best.slice(2, 4)) }] : []; renderBoard(); renderAnalysisEngine(); return r; } catch (e) {}
+  })();
 }
 function anSans() { const out = []; R.loadGame(AN.start, []); for (const u of AN.moves) { const m = R.parseUci(u); if (!m) break; out.push(R.moveSan(m)); R.makeMove(m); } return out; }
 function renderAnalysisPanel() {
@@ -2859,6 +2909,7 @@ function renderAnalysisPanel() {
     <div class="engline" id="aneng">Thinking…</div>
     <div class="moves" id="anmoves"></div>
     <div class="btns"><button class="btn" data-n="0" aria-label="Start">⏮</button><button class="btn" data-n="-1" aria-label="Back">◀</button><button class="btn" data-n="1" aria-label="Forward">▶</button><button class="btn" data-n="9" aria-label="End">⏭</button><button class="btn" id="anFl">Flip</button></div>
+    <div id="botMoves"></div>
     <div><div class="lab">Load a game (PGN)</div><textarea class="fen" id="anPgn" rows="3" spellcheck="false" placeholder="Paste a PGN from Lichess, Chess.com or anywhere"></textarea>
       <div class="btns" style="margin-top:6px"><button class="btn" id="anPgnLoad">Load PGN</button><label class="btn" style="cursor:pointer">Upload .pgn file<input type="file" id="anPgnFile" accept=".pgn,.txt,text/plain" hidden></label><button class="btn" id="anPgnReview">Review this game</button></div></div>
     <div><div class="lab">Position (FEN)</div><input class="fen" id="anFen" value="${esc(fen)}" spellcheck="false"><div class="btns" style="margin-top:6px"><button class="btn" id="anLoad">Load FEN</button><button class="btn" id="anReset">Reset</button><button class="btn" id="anPlay">Play bot from here</button></div></div>
@@ -2880,6 +2931,7 @@ function renderAnalysisPanel() {
   };
   $("#anPlay").onclick = () => toast("Playing from a custom position is coming in a later update.");
   renderAnalysisEngine();
+  renderBotMoves();
 }
 function renderAnalysisEngine() {
   const el = $("#aneng"); if (!el) return; const e = AN.eval; if (!e) { el.textContent = "Thinking…"; return; }
